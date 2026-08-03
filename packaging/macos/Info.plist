@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>                     <string>Stoat</string>
+    <key>CFBundleDisplayName</key>              <string>Stoat</string>
+    <key>CFBundleExecutable</key>               <string>stoatapp</string>
+    <key>CFBundleIdentifier</key>               <string>no.vjd.stoat</string>
+    <key>CFBundleVersion</key>                  <string>0.0.1</string>
+    <key>CFBundleShortVersionString</key>       <string>0.0.1</string>
+    <key>CFBundlePackageType</key>              <string>APPL</string>
+    <key>CFBundleIconFile</key>                 <string>Stoat</string>
+    <key>LSMinimumSystemVersion</key>           <string>11.0</string>
+    <key>NSHighResolutionCapable</key>          <true/>
+
+    <!-- Required. Without this key macOS terminates the process the moment libwebrtc
+         opens the microphone, rather than showing a permission prompt. -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Stoat uses your microphone for voice channels.</string>
+</dict>
+</plist>

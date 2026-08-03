@@ -1,0 +1,67 @@
+# Packaging — Stoat 0.0.1 (alpha)
+
+## Why there is no cross-compiling
+
+`webrtc-sys` (via the `livekit` SDK) downloads a prebuilt libwebrtc **per target** and then
+compiles C++ glue against it. A Windows build therefore needs MSVC and a Linux build needs
+a glibc sysroot plus a C++ toolchain — neither is reachable from macOS without building a
+cross toolchain first. Each OS builds on its own machine, or on its own CI runner.
+
+`.github/workflows/build.yml` does exactly that: three native jobs, artifacts per platform.
+It triggers on a `v*` tag or manually via *Run workflow*.
+
+## macOS
+
+```sh
+./packaging/macos/bundle.sh       # -> target/release/Stoat.app
+```
+
+The `.app` is **not cosmetic**. Two things only work inside a bundle:
+
+- `NSMinimumSystemVersion` / `NSMicrophoneUsageDescription` — without the microphone key,
+  macOS terminates the process when libwebrtc opens the mic instead of prompting. Voice
+  cannot work from a bare binary that someone else runs.
+- A real `CFBundleIdentifier` — notifications otherwise fall back to
+  `mac-notification-sys`' `use_default` placeholder, which makes Launch Services open a
+  "Where is use_default?" application picker.
+
+The bundle is **ad-hoc signed**, which is enough to run on the machine that built it. On
+another Mac, Gatekeeper will block it: right-click → Open, or
+`xattr -dr com.apple.quarantine Stoat.app`. Distributing without that friction needs an
+Apple Developer ID and notarisation.
+
+## Linux
+
+Build deps (Debian/Ubuntu names):
+
+```sh
+sudo apt-get install -y libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev \
+  libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libasound2-dev libpulse-dev \
+  libwayland-dev libgl1-mesa-dev cmake ninja-build
+./packaging/linux/install.sh      # -> ~/.local/bin + .desktop entry
+```
+
+`libasound2` / `libpulse` are what libwebrtc's audio device module uses; without them the
+app builds but voice has no device. `rfd`'s attach dialog uses the XDG desktop portal, so
+a portal implementation must be running (it is, on any normal desktop).
+
+## Windows
+
+Build in a *Developer Command Prompt* (MSVC toolchain) and install
+[NASM](https://www.nasm.us/) — `aws-lc-sys`, pulled in by reqwest's rustls backend, will
+not configure without it.
+
+```
+cargo build --release
+```
+
+Output is a single `stoatapp.exe`. It has no installer yet; `windows_subsystem = "windows"`
+is already set for release builds so it does not open a console window.
+
+## Known alpha gaps
+
+- The icon is a generated placeholder (`packaging/macos/make-icon.py`). Drop real artwork
+  in and regenerate.
+- No code signing on any platform, so all three will warn on first launch.
+- Only macOS/aarch64 has actually been built and run. Linux and Windows are wired up in CI
+  but unverified — see the note in the build log.

@@ -1,0 +1,9 @@
+# Build output. 19 GB / 116k files — this is what makes `git add .` appear to hang.
+/target
+
+# Local cache the app writes next to its config; never part of the source tree.
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+.DS_Store

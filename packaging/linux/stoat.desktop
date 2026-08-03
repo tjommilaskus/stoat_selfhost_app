@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Stoat
+Comment=Native client for a self-hosted Stoat instance
+Exec=stoatapp
+Icon=stoat
+Terminal=false
+Categories=Network;InstantMessaging;
+StartupWMClass=stoatapp
