@@ -29,6 +29,8 @@ It idles at **0% CPU** and around **135 MB** of RAM with a call connected.
 
 **Voice**
 - Join and leave voice channels, mute, see who is talking
+- Joining moves the call to the machine you are on — an account can hold only one voice
+  connection at a time
 - Audio only — see [Not implemented](#not-implemented)
 
 **Everything else**

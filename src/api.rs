@@ -323,13 +323,26 @@ impl Client {
     ///
     /// `node` is required despite being nullable in the spec — an empty body answers
     /// `UnknownNode`. The returned token is a LiveKit JWT valid for about ten seconds.
+    ///
+    /// `force_disconnect` is always set. An account may hold only one voice connection at
+    /// a time: joining from a second device otherwise fails with `AlreadyConnected` (HTTP
+    /// 400), including when the first connection is a stale one the user has walked away
+    /// from and cannot see. Pressing Join should move the call to the machine in front of
+    /// you, which is what the field is for.
     pub async fn join_call(&self, channel: &str, node: &str) -> Result<VoiceGrant> {
         #[derive(Serialize)]
         struct Body<'a> {
             node: &'a str,
+            force_disconnect: bool,
         }
-        self.post(&format!("/channels/{channel}/join_call"), &Body { node })
-            .await
+        self.post(
+            &format!("/channels/{channel}/join_call"),
+            &Body {
+                node,
+                force_disconnect: true,
+            },
+        )
+        .await
     }
 
     /// spec: GET /users/{target}/dm — opens (or finds) the DM channel with a user.
