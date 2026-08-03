@@ -51,6 +51,10 @@ Build in a *Developer Command Prompt* (MSVC toolchain) and install
 [NASM](https://www.nasm.us/) — `aws-lc-sys`, pulled in by reqwest's rustls backend, will
 not configure without it.
 
+`.cargo/config.toml` forces `crt-static` for the MSVC target. libwebrtc's prebuilt objects
+use the static CRT, and without this the link fails with hundreds of `LNK2038 RuntimeLibrary`
+mismatches. Do not remove it.
+
 ```
 cargo build --release
 ```
@@ -63,5 +67,7 @@ is already set for release builds so it does not open a console window.
 - The icon is a generated placeholder (`packaging/macos/make-icon.py`). Drop real artwork
   in and regenerate.
 - No code signing on any platform, so all three will warn on first launch.
-- Only macOS/aarch64 has actually been built and run. Linux and Windows are wired up in CI
-  but unverified — see the note in the build log.
+- Linux x86_64 builds green in CI. macOS/aarch64 has been built and run locally. Windows
+  has never completed a build.
+- macOS CI needs Xcode 16+: the libc++ in Xcode 15.4 hard-errors on a `static_assert` in
+  the cxx crate's generated header.

@@ -1,0 +1,11 @@
+# LiveKit ships libwebrtc for Windows built against the *static* CRT (/MT), while Rust's
+# MSVC target defaults to the dynamic one (/MD). Mixing them makes every libwebrtc object
+# collide with msvcprt.lib:
+#
+#   LNK2038: mismatch detected for 'RuntimeLibrary':
+#     value 'MT_StaticRelease' doesn't match value 'MD_DynamicRelease'
+#
+# `crt-static` switches rustc *and* the C++ glue cc-rs compiles (it reads this same target
+# feature and emits /MT), putting the whole link on one CRT.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
