@@ -73,7 +73,55 @@ jobs:
       - uses: ilammy/setup-nasm@v1
       - run: cargo test --release --locked
       - run: cargo build --release --locked
+      - name: Name the binary for release
+        run: Copy-Item target/release/stoatapp.exe Stoat-windows-x86_64.exe
       - uses: actions/upload-artifact@v4
         with:
           name: Stoat-windows-x86_64
-          path: target/release/stoatapp.exe
+          path: Stoat-windows-x86_64.exe
+
+  release:
+    # Only after all three platforms are green — a release missing a platform is worse
+    # than no release.
+    needs: [macos, linux, windows]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Flatten and checksum
+        run: |
+          mkdir -p release
+          find dist -type f -exec cp {} release/ \;
+          cd release
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          name: Stoat ${{ github.ref_name }}
+          prerelease: true
+          # A missing artifact must fail the job rather than publish a partial release.
+          fail_on_unmatched_files: true
+          body: |
+            Alpha. Built and tested on all three platforms in CI; only macOS has been
+            run against a live instance by hand.
+
+            | Platform | File | Notes |
+            |---|---|---|
+            | macOS (Apple Silicon) | `Stoat-macos-aarch64.dmg` | Unsigned — right-click → **Open**, or `xattr -dr com.apple.quarantine Stoat.app` |
+            | Linux (x86_64) | `Stoat-linux-x86_64.tar.gz` | Unpack, run `./install.sh`. Needs `libasound2` + `libpulse` for voice |
+            | Windows (x86_64) | `Stoat-windows-x86_64.exe` | SmartScreen will warn — **More info → Run anyway** |
+
+            Verify with `SHA256SUMS.txt`.
+
+            **First run:** open Settings and point the service URLs at your own instance —
+            they default to the author's server. See the
+            [README](https://github.com/tjommilaskus/stoat_selfhost_app#first-run).
+
+            Voice is audio-only; video and screen sharing are not implemented. Windows and
+            Linux binaries have not been launched by a human yet — their audio backends
+            (WASAPI, PulseAudio/ALSA) are untested at runtime.
