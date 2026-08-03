@@ -523,122 +523,196 @@ impl App {
         ui.separator();
 
         egui::ScrollArea::vertical().show(ui, |ui| {
-            let mut servers: Vec<_> = self.store.servers.values().collect();
-            servers.sort_by(|a, b| a.name.cmp(&b.name));
-            let servers: Vec<(String, String)> = servers
-                .iter()
-                .map(|s| (s.id.clone(), s.name.clone()))
-                .collect();
-
-            for (id, name) in servers {
-                egui::CollapsingHeader::new(name)
-                    .id_salt(&id)
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        let channels: Vec<(String, String, bool, bool)> = self
-                            .store
-                            .server_channels(&id)
-                            .iter()
-                            .map(|c| {
-                                (
-                                    c.id.clone(),
-                                    c.name.clone().unwrap_or_else(|| c.id.clone()),
-                                    self.store.is_unread(&c.id),
-                                    c.has_voice(),
-                                )
-                            })
-                            .collect();
-                        for (cid, cname, unread, voice) in channels {
-                            if voice {
-                                ui.horizontal(|ui| {
-                                    self.channel_row(
-                                        ui,
-                                        &cid,
-                                        &format!("\u{1F3A7} {cname}"),
-                                        unread,
-                                    );
-                                    let here = self.voice_channel.as_deref() == Some(cid.as_str());
-                                    let busy = self.voice_connecting;
-                                    if ui
-                                        .add_enabled(
-                                            !busy,
-                                            egui::Button::new(if here { "Leave" } else { "Join" })
-                                                .small(),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.net.send(if here {
-                                            Command::LeaveVoice
-                                        } else {
-                                            Command::JoinVoice {
-                                                channel: cid.clone(),
-                                            }
-                                        });
-                                    }
-                                });
-                                // For the call we are in, LiveKit's own participant list is
-                                // authoritative — gateway presence can lag it, and it misses
-                                // anyone who joined before we connected. Elsewhere, gateway
-                                // presence is all we have, and it is enough to show occupancy.
-                                let in_this_call =
-                                    self.voice_channel.as_deref() == Some(cid.as_str());
-                                let occupants: Vec<(String, bool)> = if in_this_call {
-                                    self.voice_users
-                                        .iter()
-                                        .map(|u| {
-                                            // Our own mute state is local; nobody reports it.
-                                            let muted = self.store.me.as_deref() == Some(u.as_str())
-                                                && self.muted;
-                                            (u.clone(), muted)
-                                        })
-                                        .collect()
-                                } else {
-                                    self.store
-                                        .voice_members(&cid)
-                                        .iter()
-                                        .map(|s| (s.id.clone(), !s.is_publishing))
-                                        .collect()
-                                };
-                                for (user, muted) in occupants {
-                                    let who = self
-                                        .store
-                                        .users
-                                        .get(&user)
-                                        .map(|u| u.label())
-                                        .unwrap_or(user);
-                                    ui.horizontal(|ui| {
-                                        ui.add_space(18.0);
-                                        let mic = if muted { " (muted)" } else { "" };
-                                        ui.label(
-                                            egui::RichText::new(format!("{who}{mic}")).small().weak(),
-                                        );
-                                    });
+            // The rail owns the navigation: home lists people, a server lists its channels.
+            match self.rail_server.clone() {
+                None => {
+                    self.friends_section(ui);
+                    let dms = self.store.direct_channels();
+                    if !dms.is_empty() {
+                        ui.add_space(4.0);
+                        egui::CollapsingHeader::new("Direct messages")
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                for (cid, label, unread) in dms {
+                                    self.channel_row(ui, &cid, &label, unread);
                                 }
-                            } else {
-                                self.channel_row(ui, &cid, &format!("# {cname}"), unread);
-                            }
-                        }
-                    });
-            }
-
-            self.friends_section(ui);
-            let dms = self.store.direct_channels();
-            if !dms.is_empty() {
-                ui.add_space(4.0);
-                egui::CollapsingHeader::new("Direct messages")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        for (cid, label, unread) in dms {
-                            self.channel_row(ui, &cid, &label, unread);
-                        }
-                    });
+                            });
+                    }
+                }
+                Some(id) => {
+                    let name = self
+                        .store
+                        .servers
+                        .get(&id)
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| id.clone());
+                    ui.label(egui::RichText::new(name).strong());
+                    ui.add_space(4.0);
+                    self.server_channel_list(ui, &id);
+                }
             }
         });
     }
 
-    /// Far-left column: one icon per server, settings at the bottom.
+    /// Every channel in one server: text rows, and voice rows with their join button and
+    /// current occupants.
+    fn server_channel_list(&mut self, ui: &mut egui::Ui, id: &str) {
+        let channels: Vec<(String, String, bool, bool)> = self
+            .store
+            .server_channels(id)
+            .iter()
+            .map(|c| {
+                (
+                    c.id.clone(),
+                    c.name.clone().unwrap_or_else(|| c.id.clone()),
+                    self.store.is_unread(&c.id),
+                    c.has_voice(),
+                )
+            })
+            .collect();
+        for (cid, cname, unread, voice) in channels {
+            if !voice {
+                self.channel_row(ui, &cid, &format!("# {cname}"), unread);
+                continue;
+            }
+            ui.horizontal(|ui| {
+                self.channel_row(ui, &cid, &format!("\u{1F3A7} {cname}"), unread);
+                let here = self.voice_channel.as_deref() == Some(cid.as_str());
+                let busy = self.voice_connecting;
+                if ui
+                    .add_enabled(
+                        !busy,
+                        egui::Button::new(if here { "Leave" } else { "Join" }).small(),
+                    )
+                    .clicked()
+                {
+                    self.net.send(if here {
+                        Command::LeaveVoice
+                    } else {
+                        Command::JoinVoice {
+                            channel: cid.clone(),
+                        }
+                    });
+                }
+            });
+            // For the call we are in, LiveKit's own participant list is authoritative —
+            // gateway presence can lag it, and it misses anyone who joined before we
+            // connected. Elsewhere, gateway presence is all we have, and it is enough to
+            // show occupancy.
+            let in_this_call = self.voice_channel.as_deref() == Some(cid.as_str());
+            let occupants: Vec<(String, bool)> = if in_this_call {
+                self.voice_users
+                    .iter()
+                    .map(|u| {
+                        // Our own mute state is local; nobody reports it.
+                        let muted = self.store.me.as_deref() == Some(u.as_str()) && self.muted;
+                        (u.clone(), muted)
+                    })
+                    .collect()
+            } else {
+                self.store
+                    .voice_members(&cid)
+                    .iter()
+                    .map(|s| (s.id.clone(), !s.is_publishing))
+                    .collect()
+            };
+            for (user, muted) in occupants {
+                let who = self
+                    .store
+                    .users
+                    .get(&user)
+                    .map(|u| u.label())
+                    .unwrap_or(user);
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    let mic = if muted { " (muted)" } else { "" };
+                    ui.label(egui::RichText::new(format!("{who}{mic}")).small().weak());
+                });
+            }
+        }
+    }
+
+    /// Far-left column, top to bottom: home, you, your direct messages, a rule, then one
+    /// icon per server. Settings at the bottom.
+    ///
+    /// `rail_server` is the whole navigation state — `None` is home, `Some(id)` is that
+    /// server — and [`Self::sidebar`] renders whichever of the two is selected.
     fn server_rail(&mut self, ui: &mut egui::Ui) {
+        // ponytail: the rail does not scroll. It never did, but it now carries your DMs as
+        // well as your servers, so it will run off the bottom sooner. Wrap the entries
+        // above the settings button in a `ScrollArea` when someone actually overflows it.
         ui.add_space(6.0);
+
+        // Home only counts as the selection when you are not reading a DM, or its pill and
+        // the DM's would both be lit at once.
+        let dm_open = self.selected.as_ref().is_some_and(|c| {
+            self.store
+                .channels
+                .get(c)
+                .is_some_and(|ch| ch.server.is_none())
+        });
+        if rail_item(ui, "home", self.rail_server.is_none() && !dm_open, |ui| {
+            emoji_image(ui, HOME_ICON, RAIL_ICON).interact(egui::Sense::click())
+        })
+        .on_hover_text("Home")
+        .clicked()
+        {
+            self.rail_server = None;
+        }
+
+        // You. Not clickable: it says who you are signed in as, and settings already has
+        // its own button at the bottom.
+        if let Some(me) = self.store.me.clone() {
+            let uri = self.avatar_uri("", &me);
+            ui.vertical_centered(|ui| {
+                ui.add(
+                    egui::Image::new(&uri)
+                        .fit_to_exact_size(egui::vec2(RAIL_ICON, RAIL_ICON))
+                        .corner_radius((RAIL_ICON / 2.0) as u8)
+                        .show_loading_spinner(false),
+                )
+                .on_hover_text(
+                    self.store
+                        .users
+                        .get(&me)
+                        .map(|u| u.label())
+                        .unwrap_or_else(|| "You".into()),
+                );
+            });
+            ui.add_space(6.0);
+        }
+
+        // Direct messages, most recently active first — `direct_channels` already sorts by
+        // last message id, which is a ULID and therefore send order.
+        for (cid, label, unread) in self.store.direct_channels() {
+            let uri = self.dm_avatar(&cid);
+            let selected = self.selected.as_deref() == Some(cid.as_str());
+            let clicked = rail_item(ui, &cid, selected, |ui| {
+                ui.add(
+                    egui::Image::new(&uri)
+                        .fit_to_exact_size(egui::vec2(RAIL_ICON, RAIL_ICON))
+                        .corner_radius(if selected { 8u8 } else { (RAIL_ICON / 2.0) as u8 })
+                        .show_loading_spinner(false)
+                        .alt_text(&label)
+                        .sense(egui::Sense::click()),
+                )
+            })
+            .on_hover_text(if unread {
+                format!("{label} \u{2022}")
+            } else {
+                label.clone()
+            })
+            .clicked();
+            if clicked {
+                // A DM belongs to no server, so home is the view that lists it.
+                self.rail_server = None;
+                self.select(cid);
+            }
+        }
+
+        ui.separator();
+        ui.add_space(2.0);
+
         let mut servers: Vec<(String, String, Option<String>)> = self
             .store
             .servers
@@ -649,50 +723,25 @@ impl App {
 
         for (id, name, icon) in servers {
             let selected = self.rail_server.as_deref() == Some(id.as_str());
-            let response = ui.vertical_centered(|ui| match &icon {
-                Some(uri) => ui
-                    .add(
-                        egui::Image::new(uri)
-                            .fit_to_exact_size(egui::vec2(RAIL_ICON, RAIL_ICON))
-                            .corner_radius(if selected { 8u8 } else { (RAIL_ICON / 2.0) as u8 })
-                            .sense(egui::Sense::click()),
-                    )
-                    .on_hover_text(&name),
+            let clicked = rail_item(ui, &id, selected, |ui| match &icon {
+                Some(uri) => ui.add(
+                    egui::Image::new(uri)
+                        .fit_to_exact_size(egui::vec2(RAIL_ICON, RAIL_ICON))
+                        .corner_radius(if selected { 8u8 } else { (RAIL_ICON / 2.0) as u8 })
+                        .sense(egui::Sense::click()),
+                ),
                 // No icon: the first character, which is what the web client falls back to.
-                None => ui
-                    .add_sized(
-                        [RAIL_ICON, RAIL_ICON],
-                        egui::Button::new(name.chars().next().unwrap_or('?').to_string())
-                            .corner_radius(if selected { 8u8 } else { (RAIL_ICON / 2.0) as u8 }),
-                    )
-                    .on_hover_text(&name),
-            });
-            // Discord's left-edge pill: nothing at rest, a stub on hover, full height on the
-            // server you are in. It is the only thing marking the active server once an icon
-            // is a photo rather than a letter, so it earns the animation.
-            let target = if selected {
-                RAIL_ICON
-            } else if response.inner.hovered() {
-                RAIL_ICON / 4.0
-            } else {
-                0.0
-            };
-            let height = ui.ctx().animate_value_with_time(ui.id().with(&id), target, 0.12);
-            if height >= 1.0 {
-                let icon = response.inner.rect;
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_size(
-                        egui::pos2(ui.max_rect().left(), icon.center().y - height / 2.0),
-                        egui::vec2(4.0, height),
-                    ),
-                    2u8,
-                    egui::Color32::WHITE,
-                );
-            }
-            if response.inner.clicked() {
+                None => ui.add_sized(
+                    [RAIL_ICON, RAIL_ICON],
+                    egui::Button::new(name.chars().next().unwrap_or('?').to_string())
+                        .corner_radius(if selected { 8u8 } else { (RAIL_ICON / 2.0) as u8 }),
+                ),
+            })
+            .on_hover_text(&name)
+            .clicked();
+            if clicked {
                 self.rail_server = Some(id);
             }
-            ui.add_space(6.0);
         }
 
         // Settings pinned to the bottom, as in the reference layout.
@@ -706,6 +755,24 @@ impl App {
                 self.net.send(Command::Logout);
             }
         });
+    }
+
+    /// The face to show for a direct message, group or note in the rail.
+    fn dm_avatar(&self, channel: &str) -> String {
+        let ch = self.store.channels.get(channel);
+        // A group carries its own icon; a two-person DM shows the other person.
+        if let Some(file) = ch.and_then(|c| c.icon.as_ref()) {
+            return self.autumn(file);
+        }
+        let who = ch
+            .and_then(|c| {
+                c.recipients
+                    .iter()
+                    .find(|id| Some(id.as_str()) != self.store.me.as_deref())
+            })
+            // Saved notes have no other recipient, so they show as you.
+            .or(self.store.me.as_ref());
+        who.map(|u| self.avatar_uri(channel, u)).unwrap_or_default()
     }
 
     /// Right-hand column: who is in this server, split by presence.
@@ -1282,53 +1349,50 @@ impl App {
                             egui::pos2(hover_rect.left(), hover_rect.top()),
                             egui::pos2(hover_rect.right() - 8.0, hover_rect.top() + 22.0),
                         );
-                        let bar = ui
-                            .scope_builder(
-                                egui::UiBuilder::new().max_rect(slot).layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                ),
-                                |ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    // Drawn through the Twemoji renderer rather than as font
-                                    // glyphs: the bundled fonts have no dingbats, which is
-                                    // the same trap the Exit button hit, and the assets are
-                                    // asserted present by the coverage test.
-                                    if row.mine {
-                                        if emoji_image(ui, DELETE_ICON, 16.0)
-                                            .interact(egui::Sense::click())
-                                            .on_hover_text("Delete")
-                                            .clicked()
-                                        {
-                                            delete = Some(row.id.clone());
-                                        }
-                                        if emoji_image(ui, EDIT_ICON, 16.0)
-                                            .interact(egui::Sense::click())
-                                            .on_hover_text("Edit")
-                                            .clicked()
-                                        {
-                                            edit_start =
-                                                Some((row.id.clone(), row.content.clone()));
-                                        }
-                                    }
-                                    for emoji in QUICK_REACTIONS {
-                                        if emoji_image(ui, emoji, 16.0)
-                                            .interact(egui::Sense::click())
-                                            .clicked()
-                                        {
-                                            react =
-                                                Some((row.id.clone(), (*emoji).to_owned(), true));
-                                        }
-                                    }
-                                },
-                            )
-                            .response
-                            .rect;
+                        // `new_child`, not `scope_builder`. The toolbar floats over the
+                        // message and must stay out of the layout entirely: `scope_builder`
+                        // finishes by calling `advance_cursor_after_rect`, which would drag
+                        // the parent's cursor back up to this rect at the top of the message
+                        // and lay every message below it back over itself.
+                        let mut bar = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(slot)
+                                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                        );
+                        bar.spacing_mut().item_spacing.x = 4.0;
+                        // Drawn through the Twemoji renderer rather than as font glyphs: the
+                        // bundled fonts have no dingbats, which is the same trap the Exit
+                        // button hit, and the assets are asserted by the coverage test.
+                        if row.mine {
+                            if emoji_image(&mut bar, DELETE_ICON, 16.0)
+                                .interact(egui::Sense::click())
+                                .on_hover_text("Delete")
+                                .clicked()
+                            {
+                                delete = Some(row.id.clone());
+                            }
+                            if emoji_image(&mut bar, EDIT_ICON, 16.0)
+                                .interact(egui::Sense::click())
+                                .on_hover_text("Edit")
+                                .clicked()
+                            {
+                                edit_start = Some((row.id.clone(), row.content.clone()));
+                            }
+                        }
+                        for emoji in QUICK_REACTIONS {
+                            if emoji_image(&mut bar, emoji, 16.0)
+                                .interact(egui::Sense::click())
+                                .clicked()
+                            {
+                                react = Some((row.id.clone(), (*emoji).to_owned(), true));
+                            }
+                        }
                         // Backed only now that the buttons have been laid out and their true
                         // width is known — otherwise the plate would be the full row wide.
                         ui.painter().set(
                             toolbar,
                             egui::Shape::rect_filled(
-                                bar.expand(4.0),
+                                bar.min_rect().expand(4.0),
                                 6u8,
                                 crate::theme::SIDEBAR,
                             ),
@@ -2125,7 +2189,7 @@ mod tests {
             .chain(QUICK_REACTIONS.iter().copied())
             // The hover toolbar draws its icons the same way, and a missing asset there
             // would show as an empty box rather than a button.
-            .chain([EDIT_ICON, DELETE_ICON])
+            .chain([EDIT_ICON, DELETE_ICON, HOME_ICON])
         {
             assert!(twemoji(emoji).is_some(), "no Twemoji asset for {emoji:?}");
         }
@@ -2217,6 +2281,45 @@ const QUICK_REACTIONS: &[&str] = &["\u{1F44D}", "\u{1F602}", "\u{2764}", "\u{1F3
 /// Icons for the hover toolbar, as emoji so they come from Twemoji rather than a font.
 const EDIT_ICON: &str = "\u{270F}";
 const DELETE_ICON: &str = "\u{1F5D1}";
+/// Same reasoning for the rail's home button.
+const HOME_ICON: &str = "\u{1F3E0}";
+
+/// One entry in the rail: the icon, the left-edge pill marking hover and selection, and
+/// the air beneath it.
+///
+/// Discord's pill is nothing at rest, a stub on hover, and full height on the active
+/// entry. It is the only thing marking the selection once an icon is a photo rather than a
+/// letter, so it earns the animation. `key` only has to be unique within the rail.
+///
+/// Returns the icon's own response, so callers hang their tooltip and click off it.
+fn rail_item(
+    ui: &mut egui::Ui,
+    key: &str,
+    selected: bool,
+    icon: impl FnOnce(&mut egui::Ui) -> egui::Response,
+) -> egui::Response {
+    let response = ui.vertical_centered(icon).inner;
+    let target = if selected {
+        RAIL_ICON
+    } else if response.hovered() {
+        RAIL_ICON / 4.0
+    } else {
+        0.0
+    };
+    let height = ui.ctx().animate_value_with_time(ui.id().with(key), target, 0.12);
+    if height >= 1.0 {
+        ui.painter().rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(ui.max_rect().left(), response.rect.center().y - height / 2.0),
+                egui::vec2(4.0, height),
+            ),
+            2u8,
+            egui::Color32::WHITE,
+        );
+    }
+    ui.add_space(6.0);
+    response
+}
 
 /// The small coloured status dot the web client puts beside every name.
 fn presence_dot(ui: &mut egui::Ui, presence: Presence) {
