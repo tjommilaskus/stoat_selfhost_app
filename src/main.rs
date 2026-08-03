@@ -12,6 +12,7 @@ mod db;
 mod models;
 mod net;
 mod store;
+mod theme;
 mod voice;
 mod ws;
 

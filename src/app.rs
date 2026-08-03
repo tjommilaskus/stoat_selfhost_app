@@ -70,6 +70,7 @@ impl App {
         // and there is nothing to hand-roll.
         egui_extras::install_image_loaders(&cc.egui_ctx);
         install_fonts(&cc.egui_ctx);
+        crate::theme::install(&cc.egui_ctx);
         let settings = Settings::load();
         let net = net::spawn(cc.egui_ctx.clone(), settings.clone());
         let (picked_tx, picked_rx) = std::sync::mpsc::channel();
@@ -666,6 +667,28 @@ impl App {
                     )
                     .on_hover_text(&name),
             });
+            // Discord's left-edge pill: nothing at rest, a stub on hover, full height on the
+            // server you are in. It is the only thing marking the active server once an icon
+            // is a photo rather than a letter, so it earns the animation.
+            let target = if selected {
+                RAIL_ICON
+            } else if response.inner.hovered() {
+                RAIL_ICON / 4.0
+            } else {
+                0.0
+            };
+            let height = ui.ctx().animate_value_with_time(ui.id().with(&id), target, 0.12);
+            if height >= 1.0 {
+                let icon = response.inner.rect;
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_size(
+                        egui::pos2(ui.max_rect().left(), icon.center().y - height / 2.0),
+                        egui::vec2(4.0, height),
+                    ),
+                    2u8,
+                    egui::Color32::WHITE,
+                );
+            }
             if response.inner.clicked() {
                 self.rail_server = Some(id);
             }
@@ -930,7 +953,17 @@ impl App {
             .get(&channel)
             .and_then(|c| c.name.clone())
             .unwrap_or_else(|| channel.clone());
+        // A server channel gets the `#`; a DM has no hash in any client, so key off whether
+        // the channel belongs to a server rather than off the name.
+        let hash = self
+            .store
+            .channels
+            .get(&channel)
+            .is_some_and(|c| c.server.is_some());
         ui.horizontal(|ui| {
+            if hash {
+                ui.label(egui::RichText::new("#").heading().weak());
+            }
             ui.heading(title);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
@@ -1039,22 +1072,32 @@ impl App {
                 for row in &rows {
                     // Consecutive messages from one person share a header, as in the web
                     // client — it roughly halves the vertical space a burst takes.
-                    if last_author != Some(row.author.as_str()) {
+                    let starts_group = last_author != Some(row.author.as_str());
+                    if starts_group {
                         ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::Image::new(&row.avatar)
-                                    .fit_to_exact_size(egui::vec2(AVATAR, AVATAR))
-                                    .corner_radius((AVATAR / 2.0) as u8)
-                                    .show_loading_spinner(false)
-                                    .alt_text(&row.author),
-                            );
-                            ui.label(egui::RichText::new(&row.author).strong());
-                            ui.label(egui::RichText::new(&row.time).small().weak());
-                        });
+                    }
+                    // Reserved before any content is drawn so the hover highlight below lands
+                    // behind the message rather than over it.
+                    let bg = ui.painter().add(egui::Shape::Noop);
+                    let mut header_rect = egui::Rect::NOTHING;
+                    if starts_group {
+                        header_rect = ui
+                            .horizontal(|ui| {
+                                ui.add(
+                                    egui::Image::new(&row.avatar)
+                                        .fit_to_exact_size(egui::vec2(AVATAR, AVATAR))
+                                        .corner_radius((AVATAR / 2.0) as u8)
+                                        .show_loading_spinner(false)
+                                        .alt_text(&row.author),
+                                );
+                                ui.label(egui::RichText::new(&row.author).strong());
+                                ui.label(egui::RichText::new(&row.time).small().weak());
+                            })
+                            .response
+                            .rect;
                         last_author = Some(&row.author);
                     }
-                    ui.horizontal(|ui| {
+                    let body = ui.horizontal(|ui| {
                         // Line the body up under the name rather than the avatar.
                         ui.add_space(AVATAR + ui.spacing().item_spacing.x);
                         ui.vertical(|ui| {
@@ -1187,9 +1230,112 @@ impl App {
                                 });
                             }
                         });
-                    })
-                    .response
-                    .context_menu(|ui| {
+                    });
+
+                    // Discord highlights a whole message on hover, header included, right
+                    // across the column — so the target is the union of the two rows widened
+                    // to the full scroll width, not either row's own content bounds.
+                    //
+                    // ponytail: a plain geometric hit test. It is layer-aware, so an open
+                    // context menu or tooltip above it does not trigger a highlight
+                    // underneath, but unlike `interact` it registers no widget — which is the
+                    // point, since a real widget here would sit on top of the links and
+                    // images inside the message and swallow their hovers.
+                    let hover_rect = egui::Rect::from_x_y_ranges(
+                        ui.max_rect().x_range(),
+                        header_rect.union(body.response.rect).y_range(),
+                    )
+                    .expand2(egui::vec2(0.0, 2.0));
+                    let hovered = ui.rect_contains_pointer(hover_rect);
+                    if hovered {
+                        ui.painter().set(
+                            bg,
+                            egui::Shape::rect_filled(hover_rect, 4u8, ui.visuals().faint_bg_color),
+                        );
+                    }
+
+                    // A message continuing a group has no header, so nothing shows when it
+                    // was sent. Discord puts the clock in the empty avatar gutter on hover.
+                    // Painted rather than laid out: the gutter is already reserved by the
+                    // body's `add_space`, so this must not take part in layout or it would
+                    // push the text across.
+                    if hovered && !starts_group {
+                        let gutter = body.response.rect;
+                        ui.painter().text(
+                            egui::pos2(gutter.left() + AVATAR, gutter.top() + 3.0),
+                            egui::Align2::RIGHT_TOP,
+                            clock_time(&row.id),
+                            egui::FontId::proportional(10.0),
+                            ui.visuals().weak_text_color(),
+                        );
+                    }
+
+                    // Discord's hover toolbar, top-right of the message. Every button here
+                    // writes to the same sink as its context-menu twin below, so there is no
+                    // second action path to keep in step — only a second way to reach it.
+                    if hovered {
+                        let toolbar = ui.painter().add(egui::Shape::Noop);
+                        // Kept strictly inside `hover_rect`: the toolbar only exists while the
+                        // pointer is in that rect, so a button poking out above it would
+                        // vanish the instant you reached for it.
+                        let slot = egui::Rect::from_min_max(
+                            egui::pos2(hover_rect.left(), hover_rect.top()),
+                            egui::pos2(hover_rect.right() - 8.0, hover_rect.top() + 22.0),
+                        );
+                        let bar = ui
+                            .scope_builder(
+                                egui::UiBuilder::new().max_rect(slot).layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                ),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    // Drawn through the Twemoji renderer rather than as font
+                                    // glyphs: the bundled fonts have no dingbats, which is
+                                    // the same trap the Exit button hit, and the assets are
+                                    // asserted present by the coverage test.
+                                    if row.mine {
+                                        if emoji_image(ui, DELETE_ICON, 16.0)
+                                            .interact(egui::Sense::click())
+                                            .on_hover_text("Delete")
+                                            .clicked()
+                                        {
+                                            delete = Some(row.id.clone());
+                                        }
+                                        if emoji_image(ui, EDIT_ICON, 16.0)
+                                            .interact(egui::Sense::click())
+                                            .on_hover_text("Edit")
+                                            .clicked()
+                                        {
+                                            edit_start =
+                                                Some((row.id.clone(), row.content.clone()));
+                                        }
+                                    }
+                                    for emoji in QUICK_REACTIONS {
+                                        if emoji_image(ui, emoji, 16.0)
+                                            .interact(egui::Sense::click())
+                                            .clicked()
+                                        {
+                                            react =
+                                                Some((row.id.clone(), (*emoji).to_owned(), true));
+                                        }
+                                    }
+                                },
+                            )
+                            .response
+                            .rect;
+                        // Backed only now that the buttons have been laid out and their true
+                        // width is known — otherwise the plate would be the full row wide.
+                        ui.painter().set(
+                            toolbar,
+                            egui::Shape::rect_filled(
+                                bar.expand(4.0),
+                                6u8,
+                                crate::theme::SIDEBAR,
+                            ),
+                        );
+                    }
+
+                    body.response.context_menu(|ui| {
                         if row.mine {
                             if ui.button("Edit").clicked() {
                                 edit_start = Some((row.id.clone(), row.content.clone()));
@@ -1566,15 +1712,24 @@ impl eframe::App for App {
             return;
         }
 
-        egui::Panel::left("rail").exact_size(60.0).show(ui, |ui| {
-            self.server_rail(ui);
-        });
+        // The three surfaces get lighter left to right, which is what separates them —
+        // there are no borders doing that work.
+        let style = ui.style().clone();
+
+        egui::Panel::left("rail")
+            .exact_size(60.0)
+            .frame(crate::theme::panel(&style, crate::theme::RAIL))
+            .show(ui, |ui| {
+                self.server_rail(ui);
+            });
 
         egui::Panel::left("nav")
             .default_size(210.0)
+            .frame(crate::theme::panel(&style, crate::theme::SIDEBAR))
             .show(ui, |ui| {
                 egui::Panel::bottom("voice")
                     .show_separator_line(false)
+                    .frame(crate::theme::panel(&style, crate::theme::SIDEBAR))
                     .show(ui, |ui| self.voice_bar(ui));
                 self.sidebar(ui);
             });
@@ -1583,6 +1738,7 @@ impl eframe::App for App {
         if self.show_members && self.selected.is_some() {
             egui::Panel::right("members")
                 .default_size(200.0)
+                .frame(crate::theme::panel(&style, crate::theme::SIDEBAR))
                 .show(ui, |ui| self.member_list(ui));
         }
 
@@ -1749,6 +1905,17 @@ fn format_time(id: &str) -> String {
     } else {
         local.format("%d %b, %H:%M").to_string()
     }
+}
+
+/// Just the clock, for the gutter timestamp on a grouped message.
+///
+/// [`format_time`] prefixes a date once a message is not from today, which is right for a
+/// group header but far too wide for the 32px avatar gutter.
+fn clock_time(id: &str) -> String {
+    crate::models::ulid_millis(id)
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M").to_string())
+        .unwrap_or_default()
 }
 
 /// The renderable part of an embed, if it has one.
@@ -1956,6 +2123,9 @@ mod tests {
             .iter()
             .map(|(e, _)| *e)
             .chain(QUICK_REACTIONS.iter().copied())
+            // The hover toolbar draws its icons the same way, and a missing asset there
+            // would show as an empty box rather than a button.
+            .chain([EDIT_ICON, DELETE_ICON])
         {
             assert!(twemoji(emoji).is_some(), "no Twemoji asset for {emoji:?}");
         }
@@ -2043,6 +2213,10 @@ mod tests {
 /// Offered in the message context menu. Deliberately short — a full emoji picker is a
 /// project of its own, and these cover the overwhelming majority of real use.
 const QUICK_REACTIONS: &[&str] = &["\u{1F44D}", "\u{1F602}", "\u{2764}", "\u{1F389}", "\u{1F440}"];
+
+/// Icons for the hover toolbar, as emoji so they come from Twemoji rather than a font.
+const EDIT_ICON: &str = "\u{270F}";
+const DELETE_ICON: &str = "\u{1F5D1}";
 
 /// The small coloured status dot the web client puts beside every name.
 fn presence_dot(ui: &mut egui::Ui, presence: Presence) {
