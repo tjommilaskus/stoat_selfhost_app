@@ -1,4 +1,4 @@
-# Stoat
+# Stoat self hosted Rust client
 
 [![build](https://github.com/tjommilaskus/stoat_selfhost_app/actions/workflows/build.yml/badge.svg)](https://github.com/tjommilaskus/stoat_selfhost_app/actions/workflows/build.yml)
 
