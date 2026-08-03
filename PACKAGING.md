@@ -67,7 +67,6 @@ is already set for release builds so it does not open a console window.
 - The icon is a generated placeholder (`packaging/macos/make-icon.py`). Drop real artwork
   in and regenerate.
 - No code signing on any platform, so all three will warn on first launch.
-- Linux x86_64 builds green in CI. macOS/aarch64 has been built and run locally. Windows
-  has never completed a build.
+- All three platforms build green in CI and have been run by hand against a live instance.
 - macOS CI needs Xcode 16+: the libc++ in Xcode 15.4 hard-errors on a `static_assert` in
   the cxx crate's generated header.

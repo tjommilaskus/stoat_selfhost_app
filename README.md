@@ -10,8 +10,8 @@ shipping a browser engine to talk to your own server. This is a plain native app
 Rust, [`egui`](https://github.com/emilk/egui) for the interface, and no embedded browser.
 It idles at **0% CPU** and around **135 MB** of RAM with a call connected.
 
-> **Alpha (0.0.1).** It is used daily against one instance and works, but it has had one
-> pair of eyes on it. Expect rough edges.
+> **Alpha (0.0.2).** Runs on macOS, Linux and Windows — text, images, emoji and voice
+> verified by hand on each. Still one instance and one pair of eyes; expect rough edges.
 
 ---
 

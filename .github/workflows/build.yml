@@ -103,12 +103,12 @@ jobs:
         with:
           files: release/*
           name: Stoat ${{ github.ref_name }}
-          prerelease: true
+          prerelease: false
           # A missing artifact must fail the job rather than publish a partial release.
           fail_on_unmatched_files: true
           body: |
-            Alpha. Built and tested on all three platforms in CI; only macOS has been
-            run against a live instance by hand.
+            Alpha. Built and tested on all three platforms in CI, and each one has now
+            been run against a live instance by hand — text, images, emoji and voice.
 
             | Platform | File | Notes |
             |---|---|---|
@@ -122,6 +122,6 @@ jobs:
             they default to the author's server. See the
             [README](https://github.com/tjommilaskus/stoat_selfhost_app#first-run).
 
-            Voice is audio-only; video and screen sharing are not implemented. Windows and
-            Linux binaries have not been launched by a human yet — their audio backends
-            (WASAPI, PulseAudio/ALSA) are untested at runtime.
+            Voice is audio-only; video and screen sharing are not implemented. An account
+            may hold one voice connection at a time, so joining moves the call to the
+            machine you are on.

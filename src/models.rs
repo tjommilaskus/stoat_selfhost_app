@@ -828,11 +828,17 @@ pub struct Gif {
     pub media_formats: GifFormats,
 }
 
+/// Every format is optional. Gifbox does not return the same set for every result — 14 of
+/// 50 trending items carry no `gif` at all — and a required field here fails the whole
+/// batch on one odd item rather than dropping it.
 #[derive(Debug, Clone, Deserialize)]
 pub struct GifFormats {
-    pub gif: GifMedia,
-    /// Small still used for the picker grid; not every result has one.
+    /// A static poster frame. Present on every result observed, and `image/webp`, which
+    /// makes it the right thing for a grid: no animation to decode while browsing.
     pub preview: Option<GifMedia>,
+    pub gif: Option<GifMedia>,
+    pub tinygif: Option<GifMedia>,
+    pub nanogif: Option<GifMedia>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -843,12 +849,14 @@ pub struct GifMedia {
 }
 
 impl Gif {
-    /// Cheapest thing to show in a grid.
-    pub fn thumbnail(&self) -> &GifMedia {
-        self.media_formats
-            .preview
+    /// Cheapest renderable still, or `None` if this result has nothing we can draw.
+    pub fn thumbnail(&self) -> Option<&GifMedia> {
+        let f = &self.media_formats;
+        f.preview
             .as_ref()
-            .unwrap_or(&self.media_formats.gif)
+            .or(f.tinygif.as_ref())
+            .or(f.nanogif.as_ref())
+            .or(f.gif.as_ref())
     }
 }
 
@@ -929,6 +937,41 @@ mod tests {
             serde_json::to_string(&MfaResponse::RecoveryCode("aaaa-bbbb".into())).unwrap(),
             r#"{"recovery_code":"aaaa-bbbb"}"#
         );
+    }
+
+    /// Shapes taken from a live `{gifbox}/trending?locale=en` response. Gifbox omits
+    /// whole format keys per result — 14 of 50 trending items carry no `gif` — and
+    /// requiring any one of them made a single odd entry fail the entire batch with
+    /// "error decoding response body".
+    #[test]
+    fn gif_results_tolerate_missing_formats() {
+        #[derive(Deserialize)]
+        struct Results {
+            results: Vec<Gif>,
+        }
+        let page: Results = serde_json::from_str(
+            r#"{"results":[
+                {"id":"a","url":"https://gifbox.me/view/a","media_formats":{
+                    "preview":{"url":"https://m/poster","dimensions":[726,656]},
+                    "gif":{"url":"https://m/gif_high","dimensions":[480,480]}}},
+                {"id":"b","url":"https://gifbox.me/view/b","media_formats":{
+                    "preview":{"url":"https://m/poster2","dimensions":[1080,1078]},
+                    "mp4":{"url":"https://m/mp4","dimensions":[480,480]}}},
+                {"id":"c","url":"https://gifbox.me/view/c","media_formats":{
+                    "nanogif":{"url":"https://m/nano","dimensions":[90,90]}}},
+                {"id":"d","url":"https://gifbox.me/view/d","media_formats":{
+                    "webm":{"url":"https://m/webm","dimensions":[480,480]}}}
+            ],"next":"x"}"#,
+        )
+        .expect("a result missing `gif` must not fail the whole batch");
+        assert_eq!(page.results.len(), 4);
+
+        // Poster frame wins when present, else fall back through the still formats.
+        assert_eq!(page.results[0].thumbnail().unwrap().url, "https://m/poster");
+        assert_eq!(page.results[1].thumbnail().unwrap().url, "https://m/poster2");
+        assert_eq!(page.results[2].thumbnail().unwrap().url, "https://m/nano");
+        // Video-only result has nothing to draw; the picker skips it.
+        assert!(page.results[3].thumbnail().is_none());
     }
 
     /// Vector taken from a real id on the instance: the account

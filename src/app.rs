@@ -1459,7 +1459,10 @@ impl App {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         for gif in &self.gif_results {
-                            let thumb = gif.thumbnail();
+                            // Skip results with no drawable still rather than showing a hole.
+                            let Some(thumb) = gif.thumbnail() else {
+                                continue;
+                            };
                             let [w, h] = thumb.dimensions;
                             let scale = (GIF_THUMB / w.max(1.0)).min(GIF_THUMB / h.max(1.0));
                             if ui
