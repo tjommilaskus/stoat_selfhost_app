@@ -253,9 +253,6 @@ pub(crate) fn human_size(bytes: i64) -> String {
     }
 }
 
-/// Offered in the message context menu. Deliberately short — a full emoji picker is a
-/// project of its own, and these cover the overwhelming majority of real use.
-pub(crate) const QUICK_REACTIONS: &[&str] = &["\u{1F44D}", "\u{1F602}", "\u{2764}", "\u{1F389}", "\u{1F440}"];
 
 #[cfg(test)]
 mod tests {
@@ -315,11 +312,7 @@ mod tests {
 
     #[test]
     fn twemoji_covers_what_the_picker_offers() {
-        for emoji in UNICODE_EMOJI
-            .iter()
-            .map(|(e, _)| *e)
-            .chain(QUICK_REACTIONS.iter().copied())
-        {
+        for emoji in UNICODE_EMOJI.iter().map(|(e, _)| *e) {
             assert!(twemoji(emoji).is_some(), "no Twemoji asset for {emoji:?}");
         }
     }

@@ -40,6 +40,8 @@ pub struct Stoat {
     typing_wake: Option<(std::time::Instant, Task<()>)>,
     composer: Entity<gpui_component::input::TextareaState>,
     picker: Option<composer::Picker>,
+    /// While set, the emoji picker reacts to this message instead of typing into the draft.
+    react_to: Option<String>,
     gif_query: Entity<InputState>,
     /// The emoji under the pointer in the picker, for its footer: `:name:` and source.
     picker_hover: Option<(String, String)>,
@@ -117,6 +119,7 @@ impl Stoat {
             typing_wake: None,
             composer,
             picker: None,
+            react_to: None,
             gif_query,
             picker_hover: None,
             composer_placeholder: SharedString::default(),

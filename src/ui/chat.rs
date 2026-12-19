@@ -11,7 +11,7 @@ use crate::theme::{self, Icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, InteractiveElement, IntoElement,
-    ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Task, Window, div,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Task, Window, div,
     img, px, rgb,
 };
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
@@ -83,8 +83,15 @@ impl Stoat {
             // The old first message may lose its header to the page above it, so it is
             // measured again.
             Change::Prepend(n) => tl.state.update(cx, |st, cx| {
+                let top = st.logical_scroll_top();
                 st.splice(1..1, n, cx);
                 st.remeasure_items(n + 1..n + 2, cx);
+                // Reading from the top, the anchor is the "load older" row, which stays
+                // first, so the view would follow it up to the oldest page. Keep the message
+                // that was under it on screen instead.
+                if top.item_ix == 0 {
+                    st.scroll_to_offset(gpui::ListOffset { item_ix: n + 1, offset_in_item: px(0.) }, cx);
+                }
             }),
             Change::Append(n) => tl.state.update(cx, |st, cx| {
                 st.append(n, cx);
@@ -286,18 +293,14 @@ fn row(entity: &Entity<Stoat>, channel: &str, ix: usize, window: &mut Window, cx
     let menu_id = id.clone();
     let menu_content = m.content.clone().unwrap_or_default();
     let msg = msg.context_menu(move |menu, _, _| {
-        let mut menu = menu;
-        for emoji in text::QUICK_REACTIONS {
-            let (e, id, emoji) = (menu_entity.clone(), menu_id.clone(), emoji.to_string());
-            let label = emoji.clone();
-            menu = menu.item(
-                PopupMenuItem::element(move |_, _| menu_row(emoji_img(ElementId::Name(format!("menu-{label}").into()), &label, 18.), format!("React {label}"), false))
-                    .on_click(move |_, _, cx| react(&e, &id, &emoji, true, cx)),
-            );
-        }
+        let (e, id) = (menu_entity.clone(), menu_id.clone());
+        let mut menu = menu.min_w(px(200.)).item(
+            PopupMenuItem::element(|_, _| menu_row(theme::icon(Icon::AddReaction, px(18.)), "React".into(), false))
+                .on_click(move |_, _, cx| e.update(cx, |this, cx| this.open_react_picker(id.clone(), cx))),
+        );
         if mine {
             let (e, id, content) = (menu_entity.clone(), menu_id.clone(), menu_content.clone());
-            menu = menu.separator().item(
+            menu = menu.item(
                 PopupMenuItem::element(|_, _| menu_row(theme::icon(Icon::Edit, px(18.)), "Edit message".into(), false))
                     .on_click(move |_, window, cx| {
                         e.update(cx, |this, cx| this.start_edit(id.clone(), content.clone(), window, cx));
@@ -383,7 +386,13 @@ fn body(s: &Session, entity: &Entity<Stoat>, m: &Message, head: bool, window: &m
             }
             Segment::Custom(id) => run = run.child(img(s.emoji_url(id)).size(px(EMOJI)).flex_none()),
             Segment::Text(t) => {
-                for word in t.split_whitespace() {
+                // Each new line in the text: a full-width spacer wraps the run there.
+                let words = t.split('\n').enumerate().flat_map(|(n, line)| (n > 0).then_some(None).into_iter().chain(line.split_whitespace().map(Some)));
+                for word in words {
+                    let Some(word) = word else {
+                        run = run.child(div().w_full().h_0());
+                        continue;
+                    };
                     if word.starts_with("http://") || word.starts_with("https://") {
                         let url = word.to_string();
                         run = run.child(
@@ -462,17 +471,20 @@ fn attachments(s: &Session, m: &Message, window: &mut Window, cx: &App) -> Vec<A
 }
 
 fn picture(uri: String, w: u32, h: u32) -> AnyElement {
-    // Scaled into the cap, never up.
+    // Scaled into the cap, never up, and narrower still when the column is (a small
+    // window, or the member list open): the box keeps the metadata's shape. The picture
+    // sits on an absolute layer so its own pixels cannot reshape the box. The list measures
+    // rows before max-width applies, so a narrowed row keeps a little space under it.
     let scale = (MAX_IMAGE_W / w.max(1) as f32).min(MAX_IMAGE_H / h.max(1) as f32).min(1.);
-    let (w, h): (Pixels, Pixels) = (px(w as f32 * scale), px(h as f32 * scale));
+    let ratio = w.max(1) as f32 / h.max(1) as f32;
+    div().relative().flex_none().w(px(w as f32 * scale)).max_w_full().aspect_ratio(ratio).child(
     img(uri)
-        .w(w)
-        .h(h)
-        .flex_none()
+        .absolute()
+        .inset_0()
+        .size_full()
         .with_fallback(move || {
             div()
-                .w(w)
-                .h(h)
+                .size_full()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -480,8 +492,9 @@ fn picture(uri: String, w: u32, h: u32) -> AnyElement {
                 .text_color(rgb(theme::OUTLINE))
                 .child(theme::icon(Icon::BrokenImage, px(24.)))
                 .into_any_element()
-        })
-        .into_any_element()
+        }),
+    )
+    .into_any_element()
 }
 
 fn reactions(entity: &Entity<Stoat>, s: &Session, m: &Message, window: &mut Window) -> Option<AnyElement> {
@@ -559,18 +572,12 @@ fn toolbar(entity: &Entity<Stoat>, id: &str, mine: bool, content: String, window
                 cx.notify();
             }
         }));
-    for emoji in text::QUICK_REACTIONS {
-        let (id, key) = (id.to_string(), emoji.to_string());
-        bar = bar.child(
-            button(format!("q-{id}-{emoji}"))
-                .child(emoji_img(ElementId::Name(format!("qface-{id}-{emoji}").into()), emoji, 18.))
-                .on_click(window.listener_for(entity, move |this, _: &ClickEvent, _, _| {
-                    if let Some(channel) = this.session.selected.clone() {
-                        this.session.send(Command::React { channel, message: id.clone(), emoji: key.clone(), add: true });
-                    }
-                })),
-        );
-    }
+    let react_id = id.to_string();
+    bar = bar.child(
+        button(format!("r-{id}"))
+            .child(theme::icon(Icon::AddReaction, px(20.)))
+            .on_click(window.listener_for(entity, move |this, _: &ClickEvent, _, cx| this.open_react_picker(react_id.clone(), cx))),
+    );
     if mine {
         let (edit_id, del_id) = (id.to_string(), id.to_string());
         bar = bar
@@ -597,6 +604,7 @@ fn toolbar(entity: &Entity<Stoat>, id: &str, mine: bool, content: String, window
 
 fn menu_row(icon: impl IntoElement, label: String, destructive: bool) -> impl IntoElement {
     div()
+        .py(px(7.))
         .flex()
         .items_center()
         .gap_3()
@@ -604,14 +612,6 @@ fn menu_row(icon: impl IntoElement, label: String, destructive: bool) -> impl In
         .text_color(rgb(if destructive { theme::ERROR } else { theme::ON_SURFACE }))
         .child(icon)
         .child(SharedString::from(label))
-}
-
-fn react(entity: &Entity<Stoat>, id: &str, emoji: &str, add: bool, cx: &mut App) {
-    entity.update(cx, |this, _| {
-        if let Some(channel) = this.session.selected.clone() {
-            this.session.send(Command::React { channel, message: id.to_string(), emoji: emoji.to_string(), add });
-        }
-    });
 }
 
 fn delete(entity: &Entity<Stoat>, id: &str, cx: &mut App) {

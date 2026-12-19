@@ -45,8 +45,16 @@ impl Stoat {
     }
 
     fn toggle_picker(&mut self, tab: Picker, cx: &mut Context<Self>) {
-        self.picker = if self.picker == Some(tab) { None } else { Some(tab) };
+        self.picker = if self.picker == Some(tab) && self.react_to.is_none() { None } else { Some(tab) };
+        self.react_to = None;
         self.open_tab(cx);
+    }
+
+    /// The web's react button: the emoji picker, aimed at one message.
+    pub(super) fn open_react_picker(&mut self, message: String, cx: &mut Context<Self>) {
+        self.react_to = Some(message);
+        self.picker = Some(Picker::Emoji);
+        cx.notify();
     }
 
     fn open_tab(&mut self, cx: &mut Context<Self>) {
@@ -149,6 +157,7 @@ pub fn render(stoat: &mut Stoat, channel: &str, window: &mut Window, cx: &mut Co
         .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
             if ev.keystroke.key == "escape" && this.picker.is_some() {
                 this.picker = None;
+                this.react_to = None;
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -238,6 +247,9 @@ fn popover(stoat: &Stoat, tab: Picker, window: &mut Window, cx: &mut Context<Sto
         .right(px(8.))
         .mb(px(2.))
         .w(px(400.))
+        // Never wider than the input box: with the member list open, or in a small window,
+        // the card is narrower than 400 and would cut the picker off on the left.
+        .max_w_full()
         .h(px(400.))
         .flex()
         .flex_col()
@@ -254,18 +266,22 @@ fn popover(stoat: &Stoat, tab: Picker, window: &mut Window, cx: &mut Context<Sto
         .occlude()
         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
             this.picker = None;
+            this.react_to = None;
             cx.notify();
         }))
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .justify_center()
-                .gap_2()
-                .pb_2()
-                .child(tab_button("tab-gifs", "GIFs", Picker::Gifs, true))
-                .child(tab_button("tab-emoji", "Emoji", Picker::Emoji, false)),
-        )
+        // Reacting takes an emoji only, so the tabs go.
+        .when(stoat.react_to.is_none(), |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .gap_2()
+                    .pb_2()
+                    .child(tab_button("tab-gifs", "GIFs", Picker::Gifs, true))
+                    .child(tab_button("tab-emoji", "Emoji", Picker::Emoji, false)),
+            )
+        })
         .child(match tab {
             Picker::Gifs => gif_tab(stoat, window, cx).into_any_element(),
             Picker::Emoji => emoji_tab(stoat, cx).into_any_element(),
@@ -274,7 +290,9 @@ fn popover(stoat: &Stoat, tab: Picker, window: &mut Window, cx: &mut Context<Sto
 
 fn emoji_tab(stoat: &Stoat, cx: &mut Context<Stoat>) -> impl IntoElement {
     let s = &stoat.session;
-    let cell = |id: ElementId, face: AnyElement, insert: String, name: String, source: String, cx: &mut Context<Stoat>| {
+    // `insert` goes into the draft; `key` is what a reaction is stored under (a custom
+    // emoji's id, or the character itself).
+    let cell = |id: ElementId, face: AnyElement, insert: String, key: String, name: String, source: String, cx: &mut Context<Stoat>| {
         div()
             .id(id)
             .size(px(40.))
@@ -292,11 +310,18 @@ fn emoji_tab(stoat: &Stoat, cx: &mut Context<Stoat>) -> impl IntoElement {
                     cx.notify();
                 }
             }))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.composer.update(cx, |c, cx| c.insert(insert.clone(), window, cx));
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| match this.react_to.take() {
+                Some(message) => {
+                    if let Some(channel) = this.session.selected.clone() {
+                        this.session.send(Command::React { channel, message, emoji: key.clone(), add: true });
+                    }
+                    this.picker = None;
+                    cx.notify();
+                }
+                None => this.composer.update(cx, |c, cx| c.insert(insert.clone(), window, cx)),
             }))
     };
-    let grid = || div().flex().flex_wrap().w(px(360.));
+    let grid = || div().flex().flex_wrap().w_full();
     let heading = |icon: Option<AnyElement>, name: String| {
         div()
             .flex()
@@ -327,13 +352,13 @@ fn emoji_tab(stoat: &Stoat, cx: &mut Context<Stoat>) -> impl IntoElement {
         let source = format!("from {}", name_of(sid));
         let cells = list.into_iter().map(|(id, name)| {
             let face = img(s.emoji_url(id)).size(px(32.)).object_fit(gpui::ObjectFit::Contain).into_any_element();
-            cell(ElementId::Name(format!("emoji-{id}").into()), face, format!(":{id}:"), format!(":{name}:"), source.clone(), cx)
+            cell(ElementId::Name(format!("emoji-{id}").into()), face, format!(":{id}:"), id.to_string(), format!(":{name}:"), source.clone(), cx)
         });
         body = body.child(heading(icon, name_of(sid))).child(grid().children(cells.collect::<Vec<_>>()));
     }
     let defaults = UNICODE_EMOJI.iter().map(|(emoji, code)| {
         let face = crate::ui::chat::emoji_img(ElementId::Name(format!("pface-{code}").into()), emoji, 32.).into_any_element();
-        cell(ElementId::Name(format!("emoji-{code}").into()), face, code.to_string(), code.to_string(), "Default".into(), cx)
+        cell(ElementId::Name(format!("emoji-{code}").into()), face, code.to_string(), emoji.to_string(), code.to_string(), "Default".into(), cx)
     });
     body = body.child(heading(None, "Default".into())).child(grid().children(defaults.collect::<Vec<_>>()));
 
@@ -371,16 +396,18 @@ fn gif_tab(stoat: &Stoat, window: &mut Window, cx: &mut Context<Stoat>) -> impl 
         // Skip results with no drawable still rather than showing a hole.
         let thumb = gif.thumbnail()?;
         let url = gif.url.clone();
-        Some(
+        // Half the row each, so two columns at any picker width, as on the web.
+        Some(div().w(gpui::relative(0.5)).p(px(2.)).child(
             div()
                 .id(ElementId::NamedInteger("gif".into(), i as u64))
-                .w(px(190.))
                 .h(px(119.))
                 .rounded(theme::RADIUS_MD)
                 .overflow_hidden()
                 .bg(rgb(theme::SURFACE_CONTAINER_HIGHEST))
                 .cursor_pointer()
-                .child(img(thumb.url.clone()).size_full().object_fit(gpui::ObjectFit::Cover))
+                // GPUI clips children to a rectangle, not to rounded corners, so the
+                // picture carries its own radius too.
+                .child(img(thumb.url.clone()).size_full().rounded(theme::RADIUS_MD).object_fit(gpui::ObjectFit::Cover))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     if let Some(channel) = this.session.selected.clone() {
                         this.session.send(Command::Send { channel, content: url.clone() });
@@ -388,7 +415,7 @@ fn gif_tab(stoat: &Stoat, window: &mut Window, cx: &mut Context<Stoat>) -> impl 
                     this.picker = None;
                     cx.notify();
                 })),
-        )
+        ))
     });
     let tiles: Vec<_> = tiles.collect();
     let grid = if tiles.is_empty() {
@@ -399,7 +426,7 @@ fn gif_tab(stoat: &Stoat, window: &mut Window, cx: &mut Context<Stoat>) -> impl 
             .child("Search, or leave it blank for trending.")
             .into_any_element()
     } else {
-        div().flex().flex_wrap().gap_1().children(tiles).into_any_element()
+        div().flex().flex_wrap().children(tiles).into_any_element()
     };
     div()
         .flex_1()

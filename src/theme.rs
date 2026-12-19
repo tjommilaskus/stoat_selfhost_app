@@ -6,7 +6,7 @@
 //! `var(--md-sys-color-surface-container-low)`. [`install`] also writes them into
 //! `gpui-component`'s theme so its inputs, menus and markdown pick up the same palette.
 
-use gpui::{App, Div, FontWeight, IntoElement, ParentElement, Pixels, Styled, div, px, rgb};
+use gpui::{App, Div, FontWeight, ParentElement, Pixels, Styled, div, px, rgb};
 
 pub const PRIMARY: u32 = 0xb9c3ff;
 pub const ON_PRIMARY: u32 = 0x202c61;
@@ -100,6 +100,10 @@ pub fn install(cx: &mut App) {
         theme.radius_lg = RADIUS_LG;
         theme.shadow = false;
         theme.focus_ring = false;
+        // A blinking caret redraws the window twice a second forever. After ten quiet
+        // seconds it stays lit instead, so a focused composer costs nothing at idle.
+        theme.cursor_blink =
+            gpui_component::input::CursorBlink::default().with_idle_timeout(std::time::Duration::from_secs(10));
 
         let c = &mut theme.colors;
         c.background = rgb(SURFACE_CONTAINER_LOWEST).into();
@@ -145,23 +149,19 @@ pub enum Icon {
     BrokenImage,
     CallEnd,
     Check,
-    ChevronRight,
     Close,
     Delete,
     Description,
     Dns,
     Edit,
-    ExpandMore,
     Gif,
     Group,
     Headphones,
-    History,
     Home,
     Inbox,
     Logout,
     Mic,
     MicOff,
-    MoreVert,
     PersonAdd,
     PersonRemove,
     Schedule,
@@ -183,23 +183,19 @@ impl Icon {
             Icon::BrokenImage => 0xe3ad,
             Icon::CallEnd => 0xf0bc,
             Icon::Check => 0xe668,
-            Icon::ChevronRight => 0xe5cc,
             Icon::Close => 0xe5cd,
             Icon::Delete => 0xe92e,
             Icon::Description => 0xe873,
             Icon::Dns => 0xe875,
             Icon::Edit => 0xf097,
-            Icon::ExpandMore => 0xe5cf,
             Icon::Gif => 0xe908,
             Icon::Group => 0xea21,
             Icon::Headphones => 0xf01f,
-            Icon::History => 0xe8b3,
             Icon::Home => 0xe9b2,
             Icon::Inbox => 0xe156,
             Icon::Logout => 0xe9ba,
             Icon::Mic => 0xe31d,
             Icon::MicOff => 0xe02b,
-            Icon::MoreVert => 0xe5d4,
             Icon::PersonAdd => 0xea4d,
             Icon::PersonRemove => 0xef66,
             Icon::Schedule => 0xefd6,
@@ -237,13 +233,4 @@ fn glyph(family: &'static str, name: Icon, size: Pixels) -> Div {
         .text_size(size)
         .line_height(size)
         .child(name.glyph().to_string())
-}
-
-/// Text at one of the reference's type-scale steps.
-pub fn text(size: f32, weight: FontWeight, colour: u32, s: impl Into<gpui::SharedString>) -> impl IntoElement {
-    div()
-        .text_size(px(size))
-        .font_weight(weight)
-        .text_color(rgb(colour))
-        .child(s.into())
 }
