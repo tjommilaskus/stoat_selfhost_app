@@ -36,6 +36,17 @@ pub const IDLE: u32 = 0xf39c12;
 pub const FOCUS: u32 = 0x4a90d9;
 pub const BUSY: u32 = 0xd94a4a;
 
+pub fn presence_colour(p: crate::models::Presence) -> u32 {
+    use crate::models::Presence::*;
+    match p {
+        Online => ONLINE,
+        Idle => IDLE,
+        Focus => FOCUS,
+        Busy => BUSY,
+        Invisible => OUTLINE,
+    }
+}
+
 /// `--borderRadius-*`.
 pub const RADIUS_XS: Pixels = px(4.);
 pub const RADIUS_SM: Pixels = px(8.);

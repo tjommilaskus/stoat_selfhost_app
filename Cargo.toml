@@ -9,6 +9,8 @@ codegen-units = 1
 strip = true
 
 [dependencies]
+# Already in the tree through gpui; named here because GPUI's HttpClient trait returns it.
+anyhow = "1.0.104"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 directories = "6.0.0"
 futures-util = { version = "0.3.33", default-features = false, features = ["sink", "std"] }

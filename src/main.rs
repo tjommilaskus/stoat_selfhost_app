@@ -5,6 +5,7 @@
 mod api;
 mod config;
 mod db;
+mod http;
 // The model layer mirrors the spec rather than only what today's slice reads, so
 // "never read" there is expected. Scoped to this module, not the crate.
 #[allow(dead_code)]
@@ -52,6 +53,7 @@ fn main() {
     gpui_platform::application().run(|cx: &mut gpui::App| {
         gpui_component::init(cx);
         theme::install(cx);
+        http::install(cx);
         let bounds = gpui::Bounds::centered(None, gpui::size(gpui::px(1000.), gpui::px(700.)), cx);
         let options = gpui::WindowOptions {
             window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),

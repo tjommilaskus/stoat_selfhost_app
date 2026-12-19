@@ -2,6 +2,7 @@
 //! [`net::Update`]s into it, and lays out the panels.
 
 mod login;
+mod rail;
 mod settings;
 
 use crate::config::Settings;
@@ -12,6 +13,7 @@ use gpui::{
     AnyElement, AppContext as _, Context, Focusable as _, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px, rgb,
 };
+use gpui::StyledImage as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 
 pub struct Stoat {
@@ -101,16 +103,74 @@ impl Stoat {
     }
 }
 
+impl Stoat {
+    /// Signed in: rail, then one rounded surface holding the sidebar, the content column
+    /// (header over the message card) and the member list.
+    fn shell(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .bg(rgb(theme::SURFACE_CONTAINER_HIGH))
+            .child(rail::render(self, window, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .bg(rgb(theme::SURFACE_CONTAINER_LOW))
+                    .rounded_l(theme::RADIUS_LG)
+                    .child(div().w(px(248.)).flex_none().h_full())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(div().h(px(48.)).mt(px(8.)).flex_none())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .m(px(8.))
+                                    .rounded(theme::RADIUS_XL)
+                                    .bg(rgb(theme::SURFACE_CONTAINER_LOWEST))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(rgb(theme::OUTLINE))
+                                    .child(self.session.status.clone()),
+                            ),
+                    ),
+            )
+    }
+}
+
+/// A remote image in a fixed box. While it loads, or if it fails (a 404 avatar, a
+/// dead proxy), the box keeps its size and shows a neutral fill instead.
+pub fn avatar(uri: String, size: gpui::Pixels, radius: gpui::Pixels) -> impl IntoElement {
+    let placeholder = move || {
+        div()
+            .size(size)
+            .rounded(radius)
+            .bg(rgb(theme::SURFACE_CONTAINER_HIGHEST))
+            .into_any_element()
+    };
+    gpui::img(uri)
+        .flex_none()
+        .size(size)
+        .rounded(radius)
+        .object_fit(gpui::ObjectFit::Cover)
+        .with_loading(placeholder)
+        .with_fallback(placeholder)
+}
+
 impl Render for Stoat {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body: AnyElement = if self.session.logged_in {
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(self.session.status.clone())
-                .into_any_element()
+            self.shell(window, cx).into_any_element()
         } else {
             login::render(self, window, cx).into_any_element()
         };
