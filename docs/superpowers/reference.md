@@ -236,4 +236,35 @@ A message continues the previous message's group (no header) only when all of th
 The client also inserts a date divider between days.
 
 ## Known differences
-_Filled in by Task 10._
+Deliberate, or not yet worth the cost. Each one is a ruling in the build ledger.
+
+- **Language.** Dates ("19 December 2026") and placeholders ("Message general") are in
+  English. The reference was captured in a Norwegian locale.
+- **Italic** renders upright. Only four upright Inter weights are bundled, and adding
+  Inter Italic means shipping another font file.
+- **Links** are underlined. The web client does not underline them.
+- **Reactions** are sorted by emoji, as in 0.0.3. The web keeps the order they were added.
+- **Drafts:** one composer draft follows you between channels, as in 0.0.3. The web keeps
+  one per channel.
+- **Connection status** shows at the right of the header while the gateway is not
+  connected. The web shows nothing.
+- **Selection bar** in the rail animates in only; deselecting is instant.
+- **Names** use the web's rule (display name, else the bare username), so two people with
+  the same username and no display name look alike, as on the web.
+- **Omitted, because 0.0.3 has no feature behind them:** search, pins, replies, calls,
+  add server, new group, server and channel settings, the emoji picker's category rail
+  and search field, and the GIF picker's Search button (Enter searches).
+- **Timestamps** for past days read "18 Dec, 15:12" (0.0.3's format); the web shows
+  `dd.mm.yyyy`.
+- **Hover toolbar** has no "more" button: the context menu it opens would hold exactly the
+  react, edit and delete buttons already beside it. Reply is omitted with the feature.
+- **Reaction picker** opens above the composer, where the emoji picker lives, rather than
+  beside the toolbar.
+- **Pictures** in a column narrower than 400 px shrink with it, but the row keeps a
+  little space under the picture (GPUI's list measures rows before max-width applies).
+- **Caret** stops blinking after ten quiet seconds and stays lit, so a focused composer
+  costs no CPU at idle.
+- **Emoji picker footer** shows the name and source, without the small preview image.
+- **Hover** stays on a row if the pointer leaves the window straight from it.
+- **Voice bar** not compared: there is no call in the reference, and joining one on the
+  real instance waits for the owner.

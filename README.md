@@ -7,8 +7,10 @@ instance** (Stoat is the project formerly known as Revolt).
 
 The official web client is good, but running it — or an Electron wrapper around it — means
 shipping a browser engine to talk to your own server. This is a plain native app instead:
-Rust, [`egui`](https://github.com/emilk/egui) for the interface, and no embedded browser.
-It idles at **0% CPU** and around **135 MB** of RAM with a call connected.
+Rust, [GPUI](https://www.gpui.rs) for the interface, and no embedded browser. It is drawn to
+look like the official web client, down to its colours, spacing and emoji.
+It idles at **0% CPU**: nothing redraws until something changes. (The 135 MB figure from the
+egui version has not been re-measured with a call connected yet.)
 
 > **Alpha (0.0.3).** Runs on macOS, Linux and Windows — text, images, emoji and voice
 > verified by hand on each. Still one instance and one pair of eyes; expect rough edges.
@@ -23,7 +25,8 @@ It idles at **0% CPU** and around **135 MB** of RAM with a call connected.
 - Markdown rendering
 - Attachments: drag-and-drop or a file picker, uploaded to Autumn, images shown inline
 - Link previews, resolved by January server-side
-- Colour emoji (Twemoji), plus your instance's own custom emoji
+- Colour emoji (Fluent 3D, as the web client shows them, with bundled Twemoji when
+  offline), plus your instance's own custom emoji
 - GIF search through your instance's gifbox
 - Typing indicators, presence, and a member list with online/offline
 
@@ -79,7 +82,7 @@ Nothing is code-signed yet, so every platform will complain on first launch.
 | Attach | The **+** button, or drop files anywhere on the window. |
 | Emoji | The **:-)** button, or type a shortcode like `:fire:` — the full Emojibase set works, not just what the picker shows. |
 | GIFs | The **GIF** button. Leave the search box empty for trending. |
-| Edit / delete / react | Right-click a message. |
+| Edit / delete / react | Hover a message for its toolbar, or right-click it. |
 | Voice | **Join** next to a voice channel. Mute and Leave appear at the bottom of the sidebar. |
 | Friends | The **Friends** section in the sidebar — add by `username#0000`, accept or deny requests. Click any name to open a DM. |
 | Member list | The people icon in the channel header. |
@@ -105,7 +108,7 @@ linking libwebrtc. Platform prerequisites and packaging steps are in
 [PACKAGING.md](PACKAGING.md).
 
 ```sh
-cargo test        # 37 tests, no network required
+cargo test        # 53 tests, no network required
 ```
 
 ## How it is put together
@@ -117,7 +120,9 @@ cargo test        # 37 tests, no network required
 | `src/ws.rs` | Bonfire gateway: bootstrap, event stream, keepalive, reconnect |
 | `src/store.rs` | All client state; mutated only by gateway events |
 | `src/net.rs` | The tokio side — owns the sockets, talks to the UI over channels |
-| `src/app.rs` | The egui interface |
+| `src/session.rs` | What the interface acts on: selection, drafts, send rules |
+| `src/ui/` | The GPUI interface, one file per surface (rail, sidebar, chat, composer, members…) |
+| `src/theme.rs` | The web client's Material 3 palette, sizes and radii |
 | `src/voice.rs` | LiveKit |
 | `src/db.rs` | sqlite cache |
 
@@ -130,11 +135,12 @@ none does. The Bonfire gateway protocol is not in that spec at all; those frames
 captured from a live instance. `spec/openapi-0.14.3.json` is vendored so every type stays
 checkable against the exact version it was written for.
 
-**egui owns the state; the network thread owns the sockets.** They communicate over two
+**The interface owns the state; the network thread owns the sockets.** They communicate over two
 channels and share nothing, so the paint loop can never block on a lock. The UI repaints on
 events rather than on a timer, which is where the idle CPU figure comes from.
 
 ## Licence
 
 The bundled fonts and emoji keep their own licences: Inter under the
-[SIL Open Font License](assets/Inter-OFL.txt), and Twemoji artwork under CC-BY 4.0.
+[SIL Open Font License](assets/Inter-OFL.txt), Material Symbols under the
+[Apache License 2.0](assets/MaterialSymbols-LICENSE.txt), and Twemoji artwork under CC-BY 4.0.

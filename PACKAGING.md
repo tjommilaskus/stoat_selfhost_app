@@ -35,15 +35,18 @@ Apple Developer ID and notarisation.
 Build deps (Debian/Ubuntu names):
 
 ```sh
-sudo apt-get install -y libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev \
-  libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libasound2-dev libpulse-dev \
-  libwayland-dev libgl1-mesa-dev cmake ninja-build
+sudo apt-get install -y libxkbcommon-x11-dev libx11-xcb-dev libwayland-dev \
+  libvulkan-dev libfontconfig-dev libasound2-dev libpulse-dev cmake ninja-build
 ./packaging/linux/install.sh      # -> ~/.local/bin + .desktop entry
 ```
 
 `libasound2` / `libpulse` are what libwebrtc's audio device module uses; without them the
-app builds but voice has no device. The attach dialog uses the XDG desktop portal, so
+app builds but voice has no device. GPUI draws through wgpu, which tries Vulkan
+first and falls back to OpenGL, so a machine without a Vulkan driver should still run it
+(not yet tried on one). The attach dialog uses the XDG desktop portal, so
 a portal implementation must be running (it is, on any normal desktop).
+
+The compiler version is pinned in `rust-toolchain.toml`; rustup picks it up on its own.
 
 ## Windows
 
