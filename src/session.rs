@@ -203,6 +203,28 @@ impl Session {
         true
     }
 
+    /// Who is in a voice channel, as `(user, muted)`. For the call we are in, LiveKit's
+    /// participant list is authoritative: gateway presence can lag it, and misses anyone
+    /// who joined before we connected. Our own mute is local, since nobody reports it.
+    /// Elsewhere, gateway presence is all there is.
+    pub fn voice_occupants(&self, channel: &str) -> Vec<(String, bool)> {
+        if self.voice_channel.as_deref() == Some(channel) {
+            let me = self.store.me.as_deref();
+            return self.voice_users.iter().map(|u| (u.clone(), me == Some(u.as_str()) && self.muted)).collect();
+        }
+        self.store.voice_members(channel).iter().map(|s| (s.id.clone(), !s.is_publishing)).collect()
+    }
+
+    /// Friends and requests, from the relationship list the API keeps on our own user.
+    pub fn relations(&self) -> Vec<(String, crate::models::RelationshipStatus)> {
+        self.store
+            .me
+            .as_ref()
+            .and_then(|me| self.store.users.get(me))
+            .map(|u| u.relations.iter().map(|r| (r.id.clone(), r.status)).collect())
+            .unwrap_or_default()
+    }
+
     pub fn select(&mut self, channel: String) {
         if self.selected.as_deref() == Some(channel.as_str()) {
             return;
@@ -559,6 +581,41 @@ mod tests {
         // A second Enter while the first attempt is in flight does nothing.
         assert!(!s.login("a@b.c", "pw"));
         assert!(drain(&mut rx).is_empty());
+    }
+
+    #[test]
+    fn own_mute_shows_only_in_joined_call() {
+        let (mut s, _rx) = session();
+        s.store.me = Some("me".into());
+        s.voice_channel = Some("call".into());
+        s.voice_users = vec!["me".into(), "ann".into()];
+        s.muted = true;
+        assert_eq!(s.voice_occupants("call"), vec![("me".to_string(), true), ("ann".to_string(), false)]);
+
+        let state = |id: &str, publishing: bool| -> crate::models::VoiceState {
+            serde_json::from_value(serde_json::json!({ "id": id, "is_publishing": publishing })).unwrap()
+        };
+        s.store.voice.insert(
+            "other".into(),
+            [("bo".to_string(), state("bo", true)), ("cy".to_string(), state("cy", false))].into(),
+        );
+        // Elsewhere the gateway decides, and our local mute does not leak into it.
+        assert_eq!(s.voice_occupants("other"), vec![("bo".to_string(), false), ("cy".to_string(), true)]);
+    }
+
+    #[test]
+    fn relations_read_from_own_user() {
+        let (mut s, _rx) = session();
+        assert!(s.relations().is_empty());
+        let me: crate::models::User = serde_json::from_value(serde_json::json!({
+            "_id": "me", "username": "me", "discriminator": "0001", "relationship": "User", "online": true,
+            "relations": [{ "_id": "ann", "status": "Friend" }, { "_id": "bo", "status": "Incoming" }]
+        }))
+        .unwrap();
+        s.store.users.insert("me".into(), me);
+        s.store.me = Some("me".into());
+        use crate::models::RelationshipStatus as R;
+        assert_eq!(s.relations(), vec![("ann".to_string(), R::Friend), ("bo".to_string(), R::Incoming)]);
     }
 
     #[test]

@@ -1,9 +1,11 @@
 //! The GPUI front end. [`Stoat`] is the root view: it owns the [`Session`], pumps
 //! [`net::Update`]s into it, and lays out the panels.
 
+mod friends;
 mod login;
 mod rail;
 mod settings;
+mod sidebar;
 
 use crate::config::Settings;
 use crate::net;
@@ -22,6 +24,10 @@ pub struct Stoat {
     password: Entity<InputState>,
     /// The URL settings overlay, while it is open.
     settings: Option<settings::Form>,
+    /// The friends page and its tab, while it is open (home only).
+    friends: Option<friends::Tab>,
+    adding_friend: bool,
+    friend_input: Entity<InputState>,
     _subs: Vec<Subscription>,
     /// Awaits updates from the network thread; dropped with the view.
     _pump: Task<()>,
@@ -52,13 +58,25 @@ impl Stoat {
                 this.submit_login(window, cx);
             }
         };
-        let subs = vec![cx.subscribe_in(&email, window, submit), cx.subscribe_in(&password, window, submit)];
+        let friend_input = cx.new(|cx| InputState::new(window, cx).placeholder("username#0000"));
+        let subs = vec![
+            cx.subscribe_in(&email, window, submit),
+            cx.subscribe_in(&password, window, submit),
+            cx.subscribe_in(&friend_input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.add_friend(window, cx);
+                }
+            }),
+        ];
 
         Self {
             session,
             email,
             password,
             settings: None,
+            friends: None,
+            adding_friend: false,
+            friend_input,
             _subs: subs,
             _pump: pump,
         }
@@ -107,6 +125,18 @@ impl Stoat {
     /// Signed in: rail, then one rounded surface holding the sidebar, the content column
     /// (header over the message card) and the member list.
     fn shell(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let card: AnyElement = if self.friends_page_open() {
+            friends::render(self, window, cx).into_any_element()
+        } else {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(rgb(theme::OUTLINE))
+                .child(self.session.status.clone())
+                .into_any_element()
+        };
         div()
             .flex_1()
             .min_h_0()
@@ -121,7 +151,7 @@ impl Stoat {
                     .flex()
                     .bg(rgb(theme::SURFACE_CONTAINER_LOW))
                     .rounded_l(theme::RADIUS_LG)
-                    .child(div().w(px(248.)).flex_none().h_full())
+                    .child(sidebar::render(self, window, cx))
                     .child(
                         div()
                             .flex_1()
@@ -129,7 +159,7 @@ impl Stoat {
                             .h_full()
                             .flex()
                             .flex_col()
-                            .child(div().h(px(48.)).mt(px(8.)).flex_none())
+                            .child(self.header())
                             .child(
                                 div()
                                     .flex_1()
@@ -137,14 +167,41 @@ impl Stoat {
                                     .m(px(8.))
                                     .rounded(theme::RADIUS_XL)
                                     .bg(rgb(theme::SURFACE_CONTAINER_LOWEST))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_color(rgb(theme::OUTLINE))
-                                    .child(self.session.status.clone()),
+                                    .overflow_hidden()
+                                    .child(card),
                             ),
                     ),
             )
+    }
+}
+
+impl Stoat {
+    fn friends_page_open(&self) -> bool {
+        self.friends.is_some() && self.session.selected.is_none() && self.session.rail_server.is_none()
+    }
+
+    /// The title bar over the card: an icon for the kind of view and its name.
+    fn header(&self) -> impl IntoElement {
+        let s = &self.session;
+        let channel = s.selected.as_ref().and_then(|c| s.store.channels.get(c));
+        let (icon, title) = match channel {
+            Some(c) if c.kind == crate::models::ChannelKind::DirectMessage => (Icon::AlternateEmail, s.store.channel_label(c)),
+            Some(c) if c.kind == crate::models::ChannelKind::SavedMessages => (Icon::StickyNote, s.store.channel_label(c)),
+            Some(c) if c.kind == crate::models::ChannelKind::Group => (Icon::Group, s.store.channel_label(c)),
+            Some(c) => (if c.has_voice() { Icon::Headphones } else { Icon::Tag }, s.store.channel_label(c)),
+            None if self.friends_page_open() => (Icon::Group, "Friends".into()),
+            None => (Icon::Home, "Home".into()),
+        };
+        div()
+            .flex_none()
+            .h(px(48.))
+            .mt(px(8.))
+            .px_4()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(theme::icon(icon, px(24.)))
+            .child(div().truncate().text_size(px(16.)).font_weight(gpui::FontWeight(550.)).child(title))
     }
 }
 

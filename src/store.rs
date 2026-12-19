@@ -512,7 +512,7 @@ impl Store {
     }
 
     /// A DM has no name of its own — it shows as whoever is on the other end.
-    fn channel_label(&self, channel: &Channel) -> String {
+    pub fn channel_label(&self, channel: &Channel) -> String {
         match channel.kind {
             ChannelKind::SavedMessages => "Saved Notes".into(),
             ChannelKind::DirectMessage => channel
