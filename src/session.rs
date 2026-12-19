@@ -191,6 +191,18 @@ impl Session {
         }
     }
 
+    /// Starts a login unless one is in flight or a field is empty. Returns whether it
+    /// did, so the caller knows to clear the password field.
+    pub fn login(&mut self, email: &str, password: &str) -> bool {
+        if self.logging_in || email.is_empty() || password.is_empty() {
+            return false;
+        }
+        self.logging_in = true;
+        self.login_error = None;
+        self.send(Command::Login { email: email.into(), password: password.into() });
+        true
+    }
+
     pub fn select(&mut self, channel: String) {
         if self.selected.as_deref() == Some(channel.as_str()) {
             return;
@@ -531,6 +543,22 @@ mod tests {
         assert!(!s.logged_in);
         assert_eq!(s.selected, None);
         assert!(!s.store.ready);
+    }
+
+    #[test]
+    fn login_needs_both_fields_and_sends_once() {
+        let (mut s, mut rx) = session();
+        assert!(!s.login("a@b.c", ""));
+        assert!(!s.login("", "pw"));
+        assert!(drain(&mut rx).is_empty());
+        s.login_error = Some("old".into());
+        assert!(s.login("a@b.c", "pw"));
+        assert!(s.logging_in);
+        assert_eq!(s.login_error, None);
+        assert!(matches!(&drain(&mut rx)[..], [Command::Login { email, password }] if email == "a@b.c" && password == "pw"));
+        // A second Enter while the first attempt is in flight does nothing.
+        assert!(!s.login("a@b.c", "pw"));
+        assert!(drain(&mut rx).is_empty());
     }
 
     #[test]

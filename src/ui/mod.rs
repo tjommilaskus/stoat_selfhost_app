@@ -1,13 +1,26 @@
 //! The GPUI front end. [`Stoat`] is the root view: it owns the [`Session`], pumps
 //! [`net::Update`]s into it, and lays out the panels.
 
+mod login;
+mod settings;
+
 use crate::config::Settings;
 use crate::net;
 use crate::session::Session;
-use gpui::{Context, IntoElement, ParentElement, Render, Styled, Task, Window, div};
+use crate::theme::{self, Icon};
+use gpui::{
+    AnyElement, AppContext as _, Context, Focusable as _, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px, rgb,
+};
+use gpui_component::input::{Input, InputEvent, InputState};
 
 pub struct Stoat {
     pub session: Session,
+    email: Entity<InputState>,
+    password: Entity<InputState>,
+    /// The URL settings overlay, while it is open.
+    settings: Option<settings::Form>,
+    _subs: Vec<Subscription>,
     /// Awaits updates from the network thread; dropped with the view.
     _pump: Task<()>,
 }
@@ -29,20 +42,175 @@ impl Stoat {
                 }
             }
         });
+
+        let email = cx.new(|cx| InputState::new(window, cx).placeholder("Email"));
+        let password = cx.new(|cx| InputState::new(window, cx).placeholder("Password").masked(true));
+        let submit = |this: &mut Self, _: &Entity<InputState>, ev: &InputEvent, window: &mut Window, cx: &mut Context<Self>| {
+            if let InputEvent::PressEnter { .. } = ev {
+                this.submit_login(window, cx);
+            }
+        };
+        let subs = vec![cx.subscribe_in(&email, window, submit), cx.subscribe_in(&password, window, submit)];
+
         Self {
             session,
+            email,
+            password,
+            settings: None,
+            _subs: subs,
             _pump: pump,
         }
+    }
+
+    fn submit_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let email = self.email.read(cx).value();
+        let password = self.password.read(cx).value();
+        if self.session.login(email.trim(), &password) {
+            self.password.update(cx, |p, cx| p.set_value("", window, cx));
+            cx.notify();
+        }
+    }
+
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings = Some(settings::Form::new(&self.session.settings, window, cx));
+        cx.notify();
+    }
+
+    fn error_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let err = self.session.error.clone()?;
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_4()
+                .py_2()
+                .bg(rgb(theme::ERROR_CONTAINER))
+                .text_color(rgb(theme::ON_ERROR_CONTAINER))
+                .text_size(px(14.))
+                .child(div().flex_1().child(err))
+                .child(icon_button("dismiss-error", Icon::Close, 32.).on_click(cx.listener(|this, _, _, cx| {
+                    this.session.error = None;
+                    cx.notify();
+                }))),
+        )
     }
 }
 
 impl Render for Stoat {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body: AnyElement = if self.session.logged_in {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(self.session.status.clone())
+                .into_any_element()
+        } else {
+            login::render(self, window, cx).into_any_element()
+        };
         div()
             .size_full()
+            .relative()
             .flex()
-            .items_center()
-            .justify_center()
-            .child(self.session.status.clone())
+            .flex_col()
+            .bg(rgb(theme::SURFACE))
+            .text_color(rgb(theme::ON_SURFACE))
+            .font_family("Inter")
+            .text_size(px(14.))
+            .child(body)
+            .children(self.settings.is_some().then(|| settings::render(self, window, cx)))
+            // Last, so it stays above the settings overlay.
+            .children(self.error_banner(cx))
     }
 }
+
+/// A round, borderless icon button with the hover state layer, as the web client draws
+/// its header and toolbar buttons.
+pub fn icon_button(id: &'static str, name: Icon, size: f32) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(size))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::hover_layer()))
+        .child(theme::icon(name, px(24.)))
+}
+
+/// A Material filled text field: a tinted box with an indicator line along the bottom
+/// that thickens and turns primary while focused. With `label`, the label sits small
+/// above the value; without one, the input's placeholder does the job.
+pub fn filled_field(
+    state: &Entity<InputState>,
+    label: Option<&'static str>,
+    suffix: Option<AnyElement>,
+    window: &Window,
+    cx: &gpui::App,
+) -> Div {
+    let focus: FocusHandle = state.read(cx).focus_handle(cx);
+    let focused = focus.contains_focused(window, cx);
+    div()
+        .w_full()
+        .h(px(56.))
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_4()
+        .bg(rgb(theme::SURFACE_CONTAINER_HIGHEST))
+        .rounded_t(theme::RADIUS_XS)
+        .when_else(
+            focused,
+            |d| d.border_b_2().border_color(rgb(theme::PRIMARY)),
+            |d| d.border_b_1().border_color(rgb(theme::ON_SURFACE_VARIANT)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .children(label.map(|l| {
+                    div()
+                        .text_size(px(12.))
+                        .text_color(if focused { rgb(theme::PRIMARY) } else { rgb(theme::ON_SURFACE_VARIANT) })
+                        .child(l)
+                }))
+                .child(Input::new(state).appearance(false).text_size(px(16.)).p_0()),
+        )
+        .children(suffix)
+}
+
+/// The pill buttons the web client uses for primary actions; `filled` is the primary
+/// colour, otherwise it is a tonal (secondary-container) button.
+pub fn pill_button(id: &'static str, label: &'static str, filled: bool) -> gpui::Stateful<Div> {
+    let (bg, fg) = if filled {
+        (theme::PRIMARY, theme::ON_PRIMARY)
+    } else {
+        (theme::SECONDARY_CONTAINER, theme::ON_SECONDARY_CONTAINER)
+    };
+    div()
+        .id(id)
+        .h(px(40.))
+        .px_6()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(rgb(bg))
+        .text_color(rgb(fg))
+        .text_size(px(14.))
+        .font_weight(theme::MEDIUM)
+        .cursor_pointer()
+        .hover(move |s| s.bg(theme::mix(bg, fg, 0.08)))
+        .child(label)
+}
+
+use gpui::prelude::FluentBuilder as _;

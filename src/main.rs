@@ -13,6 +13,7 @@ mod net;
 mod session;
 mod store;
 mod text;
+mod theme;
 mod ui;
 mod voice;
 mod ws;
@@ -50,6 +51,7 @@ fn main() {
     use gpui::AppContext as _;
     gpui_platform::application().run(|cx: &mut gpui::App| {
         gpui_component::init(cx);
+        theme::install(cx);
         let bounds = gpui::Bounds::centered(None, gpui::size(gpui::px(1000.), gpui::px(700.)), cx);
         let options = gpui::WindowOptions {
             window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
