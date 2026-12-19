@@ -177,7 +177,7 @@ impl Stoat {
         } else {
             chat::render(self, window, cx).into_any_element()
         };
-        let members = self.member_server().map(|server| members::render(self, &server, window, cx).into_any_element());
+        let members = self.member_server(window).map(|server| members::render(self, &server, window, cx).into_any_element());
         div()
             .flex_1()
             .min_h_0()
@@ -200,7 +200,7 @@ impl Stoat {
                             .h_full()
                             .flex()
                             .flex_col()
-                            .child(self.header(cx))
+                            .child(self.header(window, cx))
                             .child(
                                 div()
                                     .flex_1()
@@ -229,7 +229,7 @@ impl Stoat {
     }
 
     /// The title bar over the card: an icon for the kind of view and its name.
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.session;
         let channel = s.selected.as_ref().and_then(|c| s.store.channels.get(c));
         let (icon, title) = match channel {
@@ -240,7 +240,9 @@ impl Stoat {
             None if self.friends_page_open() => (Icon::Group, "Friends".into()),
             None => (Icon::Home, "Home".into()),
         };
-        let on_server = channel.is_some_and(|c| c.server.is_some());
+        // The people button only where a member list can show: a server channel, in a
+        // window wide enough for the column.
+        let on_server = channel.is_some_and(|c| c.server.is_some()) && members::fits(window.viewport_size().width.into());
         let dm_presence = channel
             .filter(|c| c.kind == crate::models::ChannelKind::DirectMessage)
             .and_then(|c| c.recipients.iter().find(|id| Some(id.as_str()) != s.store.me.as_deref()))
@@ -264,7 +266,6 @@ impl Stoat {
             .when(s.status != "connected", |d| {
                 d.child(div().flex_none().text_size(px(12.)).text_color(rgb(theme::OUTLINE)).child(s.status.clone()))
             })
-            // Only where there is a member list to show: a server channel.
             .when(on_server, |d| {
                 d.child(
                     icon_button("members-toggle", Icon::Group, 40.)

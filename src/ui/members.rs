@@ -14,11 +14,12 @@ use gpui::{
 
 impl Stoat {
     /// The server whose members the column lists: the selected channel's, while the
-    /// column is switched on. Nothing for a DM, a group or a page without a channel.
-    pub(super) fn member_server(&self) -> Option<String> {
+    /// column is switched on and the window has room for it. Nothing for a DM, a group
+    /// or a page without a channel.
+    pub(super) fn member_server(&self, window: &Window) -> Option<String> {
         let s = &self.session;
         let channel = s.store.channels.get(s.selected.as_deref()?)?;
-        self.show_members.then(|| channel.server.clone()).flatten()
+        (self.show_members && fits(window.viewport_size().width.into())).then(|| channel.server.clone()).flatten()
     }
 }
 
@@ -87,4 +88,21 @@ pub fn render(stoat: &mut Stoat, server: &str, _window: &mut Window, cx: &mut Co
         list = list.children(rows);
     }
     div().flex_none().w(px(240.)).h_full().flex().flex_col().child(list)
+}
+
+/// Whether a window this wide has room for the column beside a usable card: rail,
+/// sidebar and column take about 540 px, and the card needs about 360 of its own.
+pub(super) fn fits(window_width: f32) -> bool {
+    window_width >= 900.
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn column_steps_aside_in_a_narrow_window() {
+        assert!(!super::fits(600.), "the minimum window would leave the card ~50 px");
+        assert!(!super::fits(880.));
+        assert!(super::fits(900.));
+        assert!(super::fits(1000.), "the default window keeps it");
+    }
 }
