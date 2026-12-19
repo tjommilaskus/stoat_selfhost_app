@@ -108,7 +108,7 @@ linking libwebrtc. Platform prerequisites and packaging steps are in
 [PACKAGING.md](PACKAGING.md).
 
 ```sh
-cargo test        # 53 tests, no network required
+cargo test        # 54 tests, no network required
 ```
 
 ## How it is put together
