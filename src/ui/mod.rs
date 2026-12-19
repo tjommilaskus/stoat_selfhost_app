@@ -4,6 +4,7 @@
 mod chat;
 mod composer;
 mod friends;
+mod members;
 mod login;
 mod rail;
 mod settings;
@@ -43,6 +44,8 @@ pub struct Stoat {
     /// The emoji under the pointer in the picker, for its footer: `:name:` and source.
     picker_hover: Option<(String, String)>,
     composer_placeholder: SharedString,
+    /// The member column, on by default as on the web; the header's people button flips it.
+    show_members: bool,
     _subs: Vec<Subscription>,
     /// Awaits updates from the network thread; dropped with the view.
     _pump: Task<()>,
@@ -117,6 +120,7 @@ impl Stoat {
             gif_query,
             picker_hover: None,
             composer_placeholder: SharedString::default(),
+            show_members: true,
             _subs: subs,
             _pump: pump,
         }
@@ -170,6 +174,7 @@ impl Stoat {
         } else {
             chat::render(self, window, cx).into_any_element()
         };
+        let members = self.member_server().map(|server| members::render(self, &server, window, cx).into_any_element());
         div()
             .flex_1()
             .min_h_0()
@@ -192,16 +197,23 @@ impl Stoat {
                             .h_full()
                             .flex()
                             .flex_col()
-                            .child(self.header())
+                            .child(self.header(cx))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_h_0()
-                                    .m(px(8.))
-                                    .rounded(theme::RADIUS_XL)
-                                    .bg(rgb(theme::SURFACE_CONTAINER_LOWEST))
-                                    .overflow_hidden()
-                                    .child(card),
+                                    .flex()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .m(px(8.))
+                                            .rounded(theme::RADIUS_XL)
+                                            .bg(rgb(theme::SURFACE_CONTAINER_LOWEST))
+                                            .overflow_hidden()
+                                            .child(card),
+                                    )
+                                    .children(members),
                             ),
                     ),
             )
@@ -214,7 +226,7 @@ impl Stoat {
     }
 
     /// The title bar over the card: an icon for the kind of view and its name.
-    fn header(&self) -> impl IntoElement {
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.session;
         let channel = s.selected.as_ref().and_then(|c| s.store.channels.get(c));
         let (icon, title) = match channel {
@@ -225,6 +237,12 @@ impl Stoat {
             None if self.friends_page_open() => (Icon::Group, "Friends".into()),
             None => (Icon::Home, "Home".into()),
         };
+        let on_server = channel.is_some_and(|c| c.server.is_some());
+        let dm_presence = channel
+            .filter(|c| c.kind == crate::models::ChannelKind::DirectMessage)
+            .and_then(|c| c.recipients.iter().find(|id| Some(id.as_str()) != s.store.me.as_deref()))
+            .and_then(|id| s.store.users.get(id))
+            .map(|u| u.presence());
         div()
             .flex_none()
             .h(px(48.))
@@ -235,10 +253,24 @@ impl Stoat {
             .gap_2()
             .child(theme::icon(icon, px(24.)))
             .child(div().truncate().text_size(px(16.)).font_weight(gpui::FontWeight(550.)).child(title))
+            // A DM's title carries the other person's presence, as on the web.
+            .children(dm_presence.map(|p| div().flex_none().size(px(8.)).rounded_full().bg(rgb(theme::presence_colour(p)))))
             // The web client shows nothing while connected; 0.0.3 always showed the gateway
             // state, so it stays, but only when it is news.
+            .child(div().flex_1())
             .when(s.status != "connected", |d| {
-                d.child(div().ml_auto().flex_none().text_size(px(12.)).text_color(rgb(theme::OUTLINE)).child(s.status.clone()))
+                d.child(div().flex_none().text_size(px(12.)).text_color(rgb(theme::OUTLINE)).child(s.status.clone()))
+            })
+            // Only where there is a member list to show: a server channel.
+            .when(on_server, |d| {
+                d.child(
+                    icon_button("members-toggle", Icon::Group, 40.)
+                        .text_color(rgb(theme::ON_SURFACE_VARIANT))
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                            this.show_members = !this.show_members;
+                            cx.notify();
+                        })),
+                )
             })
     }
 }

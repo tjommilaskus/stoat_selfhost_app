@@ -6,7 +6,7 @@
 
 use crate::config::Settings;
 use crate::db::Db;
-use crate::models::{Channel, File, Gif, MemberKey, Message};
+use crate::models::{Channel, File, Gif, MemberKey, Message, Presence};
 use crate::net::{Command, Update};
 use crate::store::{Change, Store, TYPING_TTL};
 use std::collections::HashSet;
@@ -454,6 +454,24 @@ impl Session {
             .min()
     }
 
+    /// A server's members as `(online, offline)`, each `(user id, label, presence)` and
+    /// sorted by label, case ignored. Someone online but invisible counts as offline,
+    /// which is what everyone else sees too.
+    pub fn member_groups(&self, server: &str) -> (Vec<(String, String, Presence)>, Vec<(String, String, Presence)>) {
+        let (mut online, mut offline) = (Vec::new(), Vec::new());
+        for (key, member) in self.store.members.iter().filter(|(k, _)| k.server == server) {
+            let Some(user) = self.store.users.get(&key.user) else { continue };
+            let label = member.nickname.clone().unwrap_or_else(|| user.label());
+            let presence = user.presence();
+            let entry = (key.user.clone(), label, presence);
+            if presence == Presence::Invisible { offline.push(entry) } else { online.push(entry) }
+        }
+        for group in [&mut online, &mut offline] {
+            group.sort_by_cached_key(|(_, label, _)| label.to_lowercase());
+        }
+        (online, offline)
+    }
+
     /// Sends the composer's text, with the staged files when there are any, to the
     /// selected channel. Text alone or files alone are both a message; blank text with no
     /// files is not. Returns whether it sent, so the caller knows to clear the composer.
@@ -647,6 +665,32 @@ mod tests {
         s.store.me = Some("me".into());
         use crate::models::RelationshipStatus as R;
         assert_eq!(s.relations(), vec![("ann".to_string(), R::Friend), ("bo".to_string(), R::Incoming)]);
+    }
+
+    #[test]
+    fn member_groups_split_and_sort() {
+        let (mut s, _rx) = session();
+        let mut user = |id: &str, name: &str, online: bool, presence: Option<&str>| {
+            let mut u = serde_json::json!({ "_id": id, "username": name, "discriminator": "0001", "relationship": "None", "online": online });
+            if let Some(p) = presence {
+                u["status"] = serde_json::json!({ "presence": p });
+            }
+            let u: crate::models::User = serde_json::from_value(u).unwrap();
+            s.store.users.insert(id.into(), u);
+            let m: crate::models::Member = serde_json::from_value(serde_json::json!({
+                "_id": { "server": "SV", "user": id }, "joined_at": "2026-01-01T00:00:00Z"
+            }))
+            .unwrap();
+            s.store.members.insert(m.id.clone(), m);
+        };
+        user("b", "bob", true, None);
+        user("a", "Alice", true, Some("Invisible"));
+        user("c", "carol", false, None);
+        let ids = |g: Vec<(String, String, Presence)>| g.into_iter().map(|(_, label, _)| label).collect::<Vec<_>>();
+        let (online, offline) = s.member_groups("SV");
+        assert_eq!(ids(online), ["bob"]);
+        assert_eq!(ids(offline), ["Alice", "carol"]);
+        assert!(s.member_groups("other").0.is_empty());
     }
 
     #[test]

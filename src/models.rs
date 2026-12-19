@@ -67,11 +67,9 @@ pub struct User {
 }
 
 impl User {
-    /// What the web client shows in a member list: display name, else `username#disc`.
+    /// What the web client shows for a person: display name, else the bare username.
     pub fn label(&self) -> String {
-        self.display_name
-            .clone()
-            .unwrap_or_else(|| format!("{}#{}", self.username, self.discriminator))
+        self.display_name.clone().unwrap_or_else(|| self.username.clone())
     }
 }
 
@@ -1008,12 +1006,12 @@ mod tests {
             }
         ));
 
-        // No display_name falls back to username#discriminator.
+        // No display_name falls back to the bare username, as the web client shows it.
         let u: User = serde_json::from_str(
             r#"{"_id":"01USR","username":"tjommi","discriminator":"0001","online":false,
                 "relationship":"None"}"#,
         )
         .unwrap();
-        assert_eq!(u.label(), "tjommi#0001");
+        assert_eq!(u.label(), "tjommi");
     }
 }
