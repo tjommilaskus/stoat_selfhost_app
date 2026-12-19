@@ -200,6 +200,13 @@ pub(crate) fn split_unicode(text: &str) -> Vec<Segment<'_>> {
 }
 
 /// Twemoji PNG bytes for a grapheme cluster, if it is a standard emoji.
+/// The web client's standard emoji: Microsoft's Fluent 3D set on Stoat's CDN, named by
+/// every codepoint of the cluster in hex, joined with `-` (variation selectors included).
+pub(crate) fn fluent_url(cluster: &str) -> String {
+    let name: Vec<String> = cluster.chars().map(|c| format!("{:x}", c as u32)).collect();
+    format!("https://static.stoat.chat/emoji/fluent-3d/{}.svg?v=1", name.join("-"))
+}
+
 pub(crate) fn twemoji(cluster: &str) -> Option<&'static [u8]> {
     twemoji_assets::png::PngTwemojiAsset::from_emoji(cluster).map(|asset| **asset)
 }
@@ -252,6 +259,12 @@ pub(crate) const QUICK_REACTIONS: &[&str] = &["\u{1F44D}", "\u{1F602}", "\u{2764
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fluent_url_joins_codepoints() {
+        assert_eq!(fluent_url("\u{1F44D}"), "https://static.stoat.chat/emoji/fluent-3d/1f44d.svg?v=1");
+        assert_eq!(fluent_url("\u{2764}\u{FE0F}"), "https://static.stoat.chat/emoji/fluent-3d/2764-fe0f.svg?v=1");
+    }
+
     use super::*;
 
     #[test]

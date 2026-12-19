@@ -1,6 +1,7 @@
 //! The GPUI front end. [`Stoat`] is the root view: it owns the [`Session`], pumps
 //! [`net::Update`]s into it, and lays out the panels.
 
+mod chat;
 mod friends;
 mod login;
 mod rail;
@@ -28,6 +29,13 @@ pub struct Stoat {
     friends: Option<friends::Tab>,
     adding_friend: bool,
     friend_input: Entity<InputState>,
+    timelines: std::collections::HashMap<String, chat::Timeline>,
+    editing: Option<chat::Editing>,
+    /// The message under the pointer, and the one whose toolbar is: tracked apart so
+    /// crossing from the row onto its toolbar keeps both up.
+    row_hover: Option<String>,
+    bar_hover: Option<String>,
+    typing_wake: Option<(std::time::Instant, Task<()>)>,
     _subs: Vec<Subscription>,
     /// Awaits updates from the network thread; dropped with the view.
     _pump: Task<()>,
@@ -77,6 +85,11 @@ impl Stoat {
             friends: None,
             adding_friend: false,
             friend_input,
+            timelines: Default::default(),
+            editing: None,
+            row_hover: None,
+            bar_hover: None,
+            typing_wake: None,
             _subs: subs,
             _pump: pump,
         }
@@ -128,14 +141,7 @@ impl Stoat {
         let card: AnyElement = if self.friends_page_open() {
             friends::render(self, window, cx).into_any_element()
         } else {
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(rgb(theme::OUTLINE))
-                .child(self.session.status.clone())
-                .into_any_element()
+            chat::render(self, window, cx).into_any_element()
         };
         div()
             .flex_1()
@@ -202,7 +208,17 @@ impl Stoat {
             .gap_2()
             .child(theme::icon(icon, px(24.)))
             .child(div().truncate().text_size(px(16.)).font_weight(gpui::FontWeight(550.)).child(title))
+            // The web client shows nothing while connected; 0.0.3 always showed the gateway
+            // state, so it stays, but only when it is news.
+            .when(s.status != "connected", |d| {
+                d.child(div().ml_auto().flex_none().text_size(px(12.)).text_color(rgb(theme::OUTLINE)).child(s.status.clone()))
+            })
     }
+}
+
+/// Where the composer goes, under the typing line.
+pub fn composer_slot(_stoat: &mut Stoat, _channel: &str, _cx: &mut Context<Stoat>) -> impl IntoElement {
+    div().flex_none().h(px(8.))
 }
 
 /// A remote image in a fixed box. While it loads, or if it fails (a 404 avatar, a

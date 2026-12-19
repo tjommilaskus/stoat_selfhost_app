@@ -454,6 +454,18 @@ impl Session {
             .min()
     }
 
+    /// The label for a date divider above `id`, when the previous message is from
+    /// another local day. Nothing above the first message loaded.
+    pub fn day_divider(prev: Option<&str>, id: &str) -> Option<String> {
+        let day = |id: &str| {
+            crate::models::ulid_millis(id)
+                .and_then(chrono::DateTime::from_timestamp_millis)
+                .map(|t| t.with_timezone(&chrono::Local).date_naive())
+        };
+        let (a, b) = (day(prev?)?, day(id)?);
+        (a != b).then(|| b.format("%-d %B %Y").to_string())
+    }
+
     /// Whether `msg` starts a new group (draws its own avatar and name) rather than
     /// continuing `prev`'s. The rule is the web client's: same author, same masquerade,
     /// same day, under seven minutes apart, and neither a system message nor a reply.
@@ -616,6 +628,15 @@ mod tests {
         s.store.me = Some("me".into());
         use crate::models::RelationshipStatus as R;
         assert_eq!(s.relations(), vec![("ann".to_string(), R::Friend), ("bo".to_string(), R::Incoming)]);
+    }
+
+    #[test]
+    fn day_divider_only_between_days() {
+        // Noon UTC on 4 and 5 August 2026: the same calendar day in any European zone.
+        let (d4, d5) = (1_785_844_800_000, 1_785_931_200_000);
+        assert_eq!(Session::day_divider(None, &ulid_at(d4)), None);
+        assert_eq!(Session::day_divider(Some(&ulid_at(d4)), &ulid_at(d4 + 60_000)), None);
+        assert_eq!(Session::day_divider(Some(&ulid_at(d4)), &ulid_at(d5)).as_deref(), Some("5 August 2026"));
     }
 
     #[test]

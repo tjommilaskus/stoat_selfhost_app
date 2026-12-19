@@ -91,45 +91,48 @@ pub fn install(cx: &mut App) {
         .expect("bundled fonts load");
 
     gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
-    let theme = gpui_component::Theme::global_mut(cx);
-    theme.font_family = "Inter".into();
-    theme.font_size = px(14.);
-    theme.radius = RADIUS_XS;
-    theme.radius_lg = RADIUS_LG;
-    theme.shadow = false;
-    theme.focus_ring = false;
+    // `update`, not `global_mut`: it carries the palette on to the base theme that rich
+    // text (links, inline code) reads its colours from.
+    gpui_component::Theme::update(cx, |theme| {
+        theme.font_family = "Inter".into();
+        theme.font_size = px(14.);
+        theme.radius = RADIUS_XS;
+        theme.radius_lg = RADIUS_LG;
+        theme.shadow = false;
+        theme.focus_ring = false;
 
-    let c = &mut theme.colors;
-    c.background = rgb(SURFACE_CONTAINER_LOWEST).into();
-    c.foreground = rgb(ON_SURFACE).into();
-    c.border = rgb(OUTLINE_VARIANT).into();
-    c.input = rgb(OUTLINE).into();
-    c.ring = rgb(PRIMARY).into();
-    c.caret = rgb(PRIMARY).into();
-    c.selection = rgb(PRIMARY_CONTAINER).into();
-    c.primary = rgb(PRIMARY).into();
-    c.primary_hover = rgb(PRIMARY).into();
-    c.primary_active = rgb(PRIMARY).into();
-    c.primary_foreground = rgb(ON_PRIMARY).into();
-    c.secondary = rgb(SECONDARY_CONTAINER).into();
-    c.secondary_hover = rgb(SECONDARY_CONTAINER).into();
-    c.secondary_active = rgb(SECONDARY_CONTAINER).into();
-    c.secondary_foreground = rgb(ON_SECONDARY_CONTAINER).into();
-    c.muted = rgb(SURFACE_CONTAINER_HIGH).into();
-    c.muted_foreground = rgb(OUTLINE).into();
-    c.accent = hover_layer();
-    c.accent_foreground = rgb(ON_SURFACE).into();
-    c.popover = rgb(SURFACE_CONTAINER).into();
-    c.popover_foreground = rgb(ON_SURFACE).into();
-    c.danger = rgb(ERROR).into();
-    c.danger_foreground = rgb(ON_ERROR).into();
-    c.link = rgb(PRIMARY).into();
-    c.link_hover = rgb(PRIMARY).into();
-    c.link_active = rgb(PRIMARY).into();
-    c.scrollbar = gpui::hsla(0., 0., 0., 0.);
-    c.scrollbar_thumb = rgb(OUTLINE_VARIANT).into();
-    c.scrollbar_thumb_hover = rgb(OUTLINE).into();
-    c.overlay = gpui::hsla(0., 0., 0., 0.5);
+        let c = &mut theme.colors;
+        c.background = rgb(SURFACE_CONTAINER_LOWEST).into();
+        c.foreground = rgb(ON_SURFACE).into();
+        c.border = rgb(OUTLINE_VARIANT).into();
+        c.input = rgb(OUTLINE).into();
+        c.ring = rgb(PRIMARY).into();
+        c.caret = rgb(PRIMARY).into();
+        c.selection = rgb(PRIMARY_CONTAINER).into();
+        c.primary = rgb(PRIMARY).into();
+        c.primary_hover = rgb(PRIMARY).into();
+        c.primary_active = rgb(PRIMARY).into();
+        c.primary_foreground = rgb(ON_PRIMARY).into();
+        c.secondary = rgb(SECONDARY_CONTAINER).into();
+        c.secondary_hover = rgb(SECONDARY_CONTAINER).into();
+        c.secondary_active = rgb(SECONDARY_CONTAINER).into();
+        c.secondary_foreground = rgb(ON_SECONDARY_CONTAINER).into();
+        c.muted = rgb(SURFACE_CONTAINER_HIGH).into();
+        c.muted_foreground = rgb(OUTLINE).into();
+        c.accent = hover_layer();
+        c.accent_foreground = rgb(ON_SURFACE).into();
+        c.popover = rgb(SURFACE_CONTAINER).into();
+        c.popover_foreground = rgb(ON_SURFACE).into();
+        c.danger = rgb(ERROR).into();
+        c.danger_foreground = rgb(ON_ERROR).into();
+        c.link = rgb(PRIMARY).into();
+        c.link_hover = rgb(PRIMARY).into();
+        c.link_active = rgb(PRIMARY).into();
+        c.scrollbar = gpui::hsla(0., 0., 0., 0.);
+        c.scrollbar_thumb = rgb(OUTLINE_VARIANT).into();
+        c.scrollbar_thumb_hover = rgb(OUTLINE).into();
+        c.overlay = gpui::hsla(0., 0., 0., 0.5);
+    });
 }
 
 /// The Material Symbols glyphs this app draws, by codepoint in the subset fonts under
