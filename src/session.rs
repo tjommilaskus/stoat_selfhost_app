@@ -454,6 +454,25 @@ impl Session {
             .min()
     }
 
+    /// Sends the composer's text, with the staged files when there are any, to the
+    /// selected channel. Text alone or files alone are both a message; blank text with no
+    /// files is not. Returns whether it sent, so the caller knows to clear the composer.
+    pub fn submit(&mut self, text: &str) -> bool {
+        let Some(channel) = self.selected.clone() else { return false };
+        let text = text.trim();
+        if text.is_empty() && self.pending.is_empty() {
+            return false;
+        }
+        let content = crate::text::expand_shortcodes(text);
+        let cmd = if self.pending.is_empty() {
+            Command::Send { channel, content }
+        } else {
+            Command::SendFiles { channel, content, paths: std::mem::take(&mut self.pending) }
+        };
+        self.send(cmd);
+        true
+    }
+
     /// The label for a date divider above `id`, when the previous message is from
     /// another local day. Nothing above the first message loaded.
     pub fn day_divider(prev: Option<&str>, id: &str) -> Option<String> {
@@ -628,6 +647,20 @@ mod tests {
         s.store.me = Some("me".into());
         use crate::models::RelationshipStatus as R;
         assert_eq!(s.relations(), vec![("ann".to_string(), R::Friend), ("bo".to_string(), R::Incoming)]);
+    }
+
+    #[test]
+    fn submit_needs_text_or_files_and_takes_pending() {
+        let (mut s, mut rx) = session();
+        assert!(!s.submit("hi"), "nothing selected");
+        s.selected = Some("01CH".into());
+        assert!(!s.submit("  \n "), "blank text and no files");
+        assert!(s.submit(" :fire: "));
+        assert!(matches!(&drain(&mut rx)[..], [Command::Send { channel, content }] if channel == "01CH" && content == "\u{1F525}"));
+        s.pending.push("/tmp/a.png".into());
+        assert!(s.submit(""), "a file alone is a message");
+        assert!(matches!(&drain(&mut rx)[..], [Command::SendFiles { content, paths, .. }] if content.is_empty() && paths.len() == 1));
+        assert!(s.pending.is_empty());
     }
 
     #[test]

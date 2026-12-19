@@ -145,7 +145,7 @@ impl Stoat {
     }
 }
 
-pub fn render(stoat: &mut Stoat, _window: &mut Window, cx: &mut Context<Stoat>) -> impl IntoElement {
+pub fn render(stoat: &mut Stoat, window: &mut Window, cx: &mut Context<Stoat>) -> impl IntoElement {
     let Some(channel) = stoat.session.selected.clone() else {
         let text = if stoat.session.store.ready { "Pick a channel." } else { "Loading…" };
         return div()
@@ -195,7 +195,7 @@ pub fn render(stoat: &mut Stoat, _window: &mut Window, cx: &mut Context<Stoat>) 
                 .text_color(rgb(theme::OUTLINE))
                 .child(typing),
         )
-        .child(super::composer_slot(stoat, &channel, cx))
+        .child(super::composer::render(stoat, &channel, window, cx))
         .into_any_element()
 }
 
@@ -291,7 +291,7 @@ fn row(entity: &Entity<Stoat>, channel: &str, ix: usize, window: &mut Window, cx
             let (e, id, emoji) = (menu_entity.clone(), menu_id.clone(), emoji.to_string());
             let label = emoji.clone();
             menu = menu.item(
-                PopupMenuItem::element(move |_, _| menu_row(emoji_img(&label, 18.), format!("React {label}"), false))
+                PopupMenuItem::element(move |_, _| menu_row(emoji_img(ElementId::Name(format!("menu-{label}").into()), &label, 18.), format!("React {label}"), false))
                     .on_click(move |_, _, cx| react(&e, &id, &emoji, true, cx)),
             );
         }
@@ -376,9 +376,11 @@ fn body(s: &Session, entity: &Entity<Stoat>, m: &Message, head: bool, window: &m
         return Some(div().w_full().min_w_0().child(md).children(edited).into_any_element());
     }
     let mut run = div().flex().flex_wrap().items_center().gap_x(px(4.)).text_size(px(14.)).line_height(px(21.));
-    for seg in text::split_emoji(content) {
+    for (i, seg) in text::split_emoji(content).into_iter().enumerate() {
         match seg {
-            Segment::Unicode(cluster) => run = run.child(emoji_img(cluster, EMOJI)),
+            Segment::Unicode(cluster) => {
+                run = run.child(emoji_img(ElementId::Name(format!("{}-e{i}", m.id).into()), cluster, EMOJI))
+            }
             Segment::Custom(id) => run = run.child(img(s.emoji_url(id)).size(px(EMOJI)).flex_none()),
             Segment::Text(t) => {
                 for word in t.split_whitespace() {
@@ -403,8 +405,9 @@ fn body(s: &Session, entity: &Entity<Stoat>, m: &Message, head: bool, window: &m
 }
 
 /// A standard emoji: Fluent 3D from Stoat's CDN, as the web client draws it, with the
-/// bundled Twemoji while it loads or if it cannot.
-pub fn emoji_img(cluster: &str, size: f32) -> impl IntoElement + use<> {
+/// bundled Twemoji while it loads or if it cannot. GPUI keeps an image's loading state
+/// only for elements with an id, so each caller names its own.
+pub fn emoji_img(id: ElementId, cluster: &str, size: f32) -> impl IntoElement + use<> {
     let fallback = text::twemoji(cluster).map(|png| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png.to_vec())));
     let local = fallback.clone();
     let draw = move |image: Option<Arc<gpui::Image>>| {
@@ -414,6 +417,7 @@ pub fn emoji_img(cluster: &str, size: f32) -> impl IntoElement + use<> {
         }
     };
     img(text::fluent_url(cluster))
+        .id(id)
         .size(px(size))
         .flex_none()
         .with_loading(draw(local))
@@ -490,7 +494,7 @@ fn reactions(entity: &Entity<Stoat>, s: &Session, m: &Message, window: &mut Wind
         let face = if text::is_emoji_id(emoji) {
             img(s.emoji_url(emoji)).size(px(17.)).flex_none().into_any_element()
         } else {
-            emoji_img(emoji, 17.).into_any_element()
+            emoji_img(ElementId::Name(format!("rface-{}-{emoji}", m.id).into()), emoji, 17.).into_any_element()
         };
         let (id, key) = (m.id.clone(), emoji.clone());
         div()
@@ -559,7 +563,7 @@ fn toolbar(entity: &Entity<Stoat>, id: &str, mine: bool, content: String, window
         let (id, key) = (id.to_string(), emoji.to_string());
         bar = bar.child(
             button(format!("q-{id}-{emoji}"))
-                .child(emoji_img(emoji, 18.))
+                .child(emoji_img(ElementId::Name(format!("qface-{id}-{emoji}").into()), emoji, 18.))
                 .on_click(window.listener_for(entity, move |this, _: &ClickEvent, _, _| {
                     if let Some(channel) = this.session.selected.clone() {
                         this.session.send(Command::React { channel, message: id.clone(), emoji: key.clone(), add: true });

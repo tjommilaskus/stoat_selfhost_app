@@ -2,6 +2,7 @@
 //! [`net::Update`]s into it, and lays out the panels.
 
 mod chat;
+mod composer;
 mod friends;
 mod login;
 mod rail;
@@ -14,7 +15,7 @@ use crate::session::Session;
 use crate::theme::{self, Icon};
 use gpui::{
     AnyElement, AppContext as _, Context, Focusable as _, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px, rgb,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px, rgb,
 };
 use gpui::StyledImage as _;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -36,6 +37,12 @@ pub struct Stoat {
     row_hover: Option<String>,
     bar_hover: Option<String>,
     typing_wake: Option<(std::time::Instant, Task<()>)>,
+    composer: Entity<gpui_component::input::TextareaState>,
+    picker: Option<composer::Picker>,
+    gif_query: Entity<InputState>,
+    /// The emoji under the pointer in the picker, for its footer: `:name:` and source.
+    picker_hover: Option<(String, String)>,
+    composer_placeholder: SharedString,
     _subs: Vec<Subscription>,
     /// Awaits updates from the network thread; dropped with the view.
     _pump: Task<()>,
@@ -67,12 +74,27 @@ impl Stoat {
             }
         };
         let friend_input = cx.new(|cx| InputState::new(window, cx).placeholder("username#0000"));
+        let composer = cx.new(|cx| {
+            gpui_component::input::TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true)
+        });
+        let gif_query = cx.new(|cx| InputState::new(window, cx).placeholder("Search for GIFs..."));
         let subs = vec![
             cx.subscribe_in(&email, window, submit),
             cx.subscribe_in(&password, window, submit),
             cx.subscribe_in(&friend_input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.add_friend(window, cx);
+                }
+            }),
+            // Enter sends; Shift+Enter has already put a newline in.
+            cx.subscribe_in(&composer, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = ev {
+                    this.send_composer(window, cx);
+                }
+            }),
+            cx.subscribe_in(&gif_query, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.search_gifs(cx);
                 }
             }),
         ];
@@ -90,6 +112,11 @@ impl Stoat {
             row_hover: None,
             bar_hover: None,
             typing_wake: None,
+            composer,
+            picker: None,
+            gif_query,
+            picker_hover: None,
+            composer_placeholder: SharedString::default(),
             _subs: subs,
             _pump: pump,
         }
@@ -216,11 +243,6 @@ impl Stoat {
     }
 }
 
-/// Where the composer goes, under the typing line.
-pub fn composer_slot(_stoat: &mut Stoat, _channel: &str, _cx: &mut Context<Stoat>) -> impl IntoElement {
-    div().flex_none().h(px(8.))
-}
-
 /// A remote image in a fixed box. While it loads, or if it fails (a 404 avatar, a
 /// dead proxy), the box keeps its size and shows a neutral fill instead.
 pub fn avatar(uri: String, size: gpui::Pixels, radius: gpui::Pixels) -> impl IntoElement {
@@ -256,6 +278,11 @@ impl Render for Stoat {
             .text_color(rgb(theme::ON_SURFACE))
             .font_family("Inter")
             .text_size(px(14.))
+            // Files dropped anywhere on the window stage for the next message.
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                this.session.pending.extend(paths.paths().iter().cloned());
+                cx.notify();
+            }))
             .child(body)
             .children(self.settings.is_some().then(|| settings::render(self, window, cx)))
             // Last, so it stays above the settings overlay.

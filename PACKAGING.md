@@ -42,7 +42,7 @@ sudo apt-get install -y libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev \
 ```
 
 `libasound2` / `libpulse` are what libwebrtc's audio device module uses; without them the
-app builds but voice has no device. `rfd`'s attach dialog uses the XDG desktop portal, so
+app builds but voice has no device. The attach dialog uses the XDG desktop portal, so
 a portal implementation must be running (it is, on any normal desktop).
 
 ## Windows
