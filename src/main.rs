@@ -1,9 +1,8 @@
-//! Slices 1-3: a native Stoat client — login, gateway, sidebar, message view, send.
+//! A native Stoat client — GPUI on the main thread, sockets on a tokio thread.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
-mod app;
 mod config;
 mod db;
 // The model layer mirrors the spec rather than only what today's slice reads, so
@@ -11,16 +10,17 @@ mod db;
 #[allow(dead_code)]
 mod models;
 mod net;
+mod session;
 mod store;
 mod text;
-mod theme;
+mod ui;
 mod voice;
 mod ws;
 
-fn main() -> eframe::Result {
-    // `reqwest` brings aws-lc-rs and `egui_extras`' image loader brings ring (via
-    // ehttp -> ureq). Cargo unifies both onto one `rustls`, which then refuses to guess
-    // and panics on the first TLS connect — taking the whole network thread with it and
+fn main() {
+    // `reqwest` brings aws-lc-rs and livekit's own reqwest 0.12 brings ring. Cargo
+    // unifies both onto one `rustls`, which then refuses to guess and panics on the
+    // first TLS connect — taking the whole network thread with it and
     // leaving the UI stuck on "connecting…". Pick one explicitly, before any socket opens.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
@@ -47,16 +47,30 @@ fn main() -> eframe::Result {
         let _ = notify_rust::set_application(&bundle);
     }
 
-    let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([1000.0, 700.0])
-            .with_min_inner_size([600.0, 400.0])
-            .with_title("Stoat"),
-        ..Default::default()
-    };
-    eframe::run_native(
-        "stoatapp",
-        options,
-        Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
-    )
+    use gpui::AppContext as _;
+    gpui_platform::application().run(|cx: &mut gpui::App| {
+        gpui_component::init(cx);
+        let bounds = gpui::Bounds::centered(None, gpui::size(gpui::px(1000.), gpui::px(700.)), cx);
+        let options = gpui::WindowOptions {
+            window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+            window_min_size: Some(gpui::size(gpui::px(600.), gpui::px(400.))),
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some("Stoat".into()),
+                ..Default::default()
+            }),
+            app_id: Some("stoatapp".into()),
+            ..Default::default()
+        };
+        let opening = cx.open_window(options, |window, cx| {
+            let view = cx.new(|cx| ui::Stoat::new(window, cx));
+            cx.new(|cx| gpui_component::Root::new(view, window, cx))
+        });
+        cx.spawn(async move |_| {
+            if let Err(e) = opening.await {
+                eprintln!("could not open the window: {e}");
+            }
+        })
+        .detach();
+        cx.activate(true);
+    });
 }
