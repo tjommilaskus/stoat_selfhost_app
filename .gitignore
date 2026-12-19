@@ -7,3 +7,6 @@
 *.sqlite-wal
 
 .DS_Store
+
+# Reference screenshots of the signed-in web client: real conversations, never committed.
+/reference/
