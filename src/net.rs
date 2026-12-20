@@ -100,7 +100,9 @@ pub fn spawn(settings: Settings) -> Handle {
                 .enable_all()
                 .build()
                 .expect("tokio runtime");
-            rt.block_on(worker(settings, cmd_rx, note));
+            // Read here, on the net thread, so a keychain prompt never blocks the window.
+            let token = settings.token();
+            rt.block_on(worker(settings, token, cmd_rx, note));
         })
         .expect("spawn net thread");
 
@@ -112,6 +114,7 @@ pub fn spawn(settings: Settings) -> Handle {
 
 async fn worker(
     settings: Settings,
+    token: Option<String>,
     mut cmd_rx: tokio_mpsc::UnboundedReceiver<Command>,
     note: Notifier,
 ) {
@@ -123,9 +126,12 @@ async fn worker(
     // The call, if any. Held here rather than in a task so mute can reach it.
     let mut voice: Option<crate::voice::Session> = None;
     let mut voice_events: Option<tokio::sync::mpsc::UnboundedReceiver<livekit::RoomEvent>> = None;
+    // A join in flight, polled beside the commands so that sending and loading carry on
+    // while the voice server takes its time. Dropping it cancels the join.
+    let mut joining: Option<std::pin::Pin<Box<dyn Future<Output = (String, VoiceJoin)>>>> = None;
 
     // A token in the keyring means we can skip the login screen entirely.
-    if let Some(token) = settings.token() {
+    if let Some(token) = token {
         client.set_token(Some(token.clone()));
         match client.fetch_self().await {
             Ok(me) => {
@@ -162,6 +168,27 @@ async fn worker(
                         voice = None;
                         voice_events = None;
                     }
+                }
+                continue;
+            }
+            (channel, result) = async {
+                match joining.as_mut() {
+                    Some(join) => join.await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                joining = None;
+                match result {
+                    Ok((session, events)) => {
+                        note.send(Update::Voice(crate::voice::VoiceUpdate::Joined(channel)));
+                        note.send(Update::Voice(crate::voice::VoiceUpdate::Participants {
+                            users: session.participants(),
+                            speaking: Vec::new(),
+                        }));
+                        voice = Some(session);
+                        voice_events = Some(events);
+                    }
+                    Err(e) => note.send(Update::Voice(crate::voice::VoiceUpdate::Failed(e))),
                 }
                 continue;
             }
@@ -361,23 +388,16 @@ async fn worker(
                 note.send(Update::Voice(crate::voice::VoiceUpdate::Connecting(
                     channel.clone(),
                 )));
-                match crate::voice::Session::join(&client, &channel).await {
-                    Ok((session, events)) => {
-                        note.send(Update::Voice(crate::voice::VoiceUpdate::Joined(
-                            channel.clone(),
-                        )));
-                        note.send(Update::Voice(crate::voice::VoiceUpdate::Participants {
-                            users: session.participants(),
-                            speaking: Vec::new(),
-                        }));
-                        voice = Some(session);
-                        voice_events = Some(events);
-                    }
-                    Err(e) => note.send(Update::Voice(crate::voice::VoiceUpdate::Failed(e))),
-                }
+                // Replacing a join still in flight cancels it: the newest click wins.
+                let client = client.clone();
+                joining = Some(Box::pin(async move {
+                    let result = crate::voice::Session::join(&client, &channel).await;
+                    (channel, result)
+                }));
             }
 
             Command::LeaveVoice => {
+                joining = None;
                 voice_events = None;
                 if let Some(session) = voice.take() {
                     session.leave().await;
@@ -404,6 +424,8 @@ async fn worker(
 }
 
 /// Returns the session token, or a message fit to show under the password field.
+type VoiceJoin = Result<(crate::voice::Session, tokio::sync::mpsc::UnboundedReceiver<livekit::RoomEvent>), String>;
+
 async fn login(client: &api::Client, email: &str, password: &str) -> Result<String, String> {
     match client.login(email, password).await {
         Ok(ResponseLogin::Success(s)) => Ok(s.token),
@@ -432,4 +454,55 @@ fn start_gateway(settings: &Settings, token: String, note: Notifier) -> tokio::t
         .await;
         note.send(Update::Disconnected(err.to_string()));
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::io::AsyncReadExt;
+
+    /// A voice server that never answers used to stall every command behind the join:
+    /// messages typed meanwhile waited for the 15 s connection timeout, or longer.
+    #[test]
+    fn a_slow_voice_join_does_not_hold_up_sending() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            // An API that writes down each request line and never answers any of them.
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let settings = Settings { api_url: format!("http://{}", listener.local_addr().unwrap()), ..Settings::default() };
+            let (seen_tx, mut seen) = tokio_mpsc::unbounded_channel::<String>();
+            tokio::spawn(async move {
+                loop {
+                    let (mut sock, _) = listener.accept().await.unwrap();
+                    let seen_tx = seen_tx.clone();
+                    tokio::spawn(async move {
+                        let mut buf = vec![0; 4096];
+                        let n = sock.read(&mut buf).await.unwrap_or(0);
+                        let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or_default().to_string();
+                        let _ = seen_tx.send(line);
+                        std::future::pending::<()>().await;
+                    });
+                }
+            });
+
+            let (cmd_tx, cmd_rx) = tokio_mpsc::unbounded_channel();
+            let (up_tx, _up_rx) = tokio_mpsc::unbounded_channel();
+            let test = async {
+                cmd_tx.send(Command::JoinVoice { channel: "01VC".into() }).unwrap();
+                let join = tokio::time::timeout(Duration::from_secs(5), seen.recv()).await.expect("join request");
+                assert!(join.unwrap().contains("/channels/01VC/join_call"));
+
+                cmd_tx.send(Command::Send { channel: "01CH".into(), content: "hi".into() }).unwrap();
+                let send = tokio::time::timeout(Duration::from_secs(2), seen.recv())
+                    .await
+                    .expect("the message should go out while the join is still waiting");
+                assert!(send.unwrap().contains("/channels/01CH/messages"));
+            };
+            tokio::select! {
+                _ = worker(settings, None, cmd_rx, Notifier { tx: up_tx }) => panic!("worker stopped"),
+                () = test => {}
+            }
+        });
+    }
 }
