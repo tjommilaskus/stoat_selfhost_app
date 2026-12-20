@@ -1,131 +1,236 @@
-//! Discord-shaped dark palette for egui.
+//! Stoat's look, measured off the web client (`docs/superpowers/reference.md`).
 //!
-//! Stock egui dark is a single flat gray at every depth. Discord's whole sense of layout
-//! comes from three backgrounds getting lighter as you move right — server rail, channel
-//! sidebar, then the message view — so the panels read as distinct surfaces without any
-//! borders. [`install`] sets the shared style; [`side`] and [`central`] tint the individual
-//! panels, since egui has only one `panel_fill` for all of them.
+//! The web client is Material 3: one dark scheme computed from a seed colour. Each `pub
+//! const` below is one of its `--md-sys-color-*` roles, named after the role, so a view
+//! reads `rgb(SURFACE_CONTAINER_LOW)` the way the web client's CSS reads
+//! `var(--md-sys-color-surface-container-low)`. [`install`] also writes them into
+//! `gpui-component`'s theme so its inputs, menus and markdown pick up the same palette.
 
-use eframe::egui::{self, Color32, CornerRadius, Frame, Stroke, Style};
+use gpui::{App, Div, FontWeight, ParentElement, Pixels, Styled, div, px, rgb};
 
-const fn rgb(hex: u32) -> Color32 {
-    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
-}
+pub const PRIMARY: u32 = 0xb9c3ff;
+pub const ON_PRIMARY: u32 = 0x202c61;
+pub const PRIMARY_CONTAINER: u32 = 0x384379;
+pub const ON_PRIMARY_CONTAINER: u32 = 0xdde1ff;
+pub const SECONDARY_CONTAINER: u32 = 0x424659;
+pub const ON_SECONDARY_CONTAINER: u32 = 0xdfe1f9;
+pub const ERROR: u32 = 0xffb4ab;
+pub const ON_ERROR: u32 = 0x690005;
+pub const ERROR_CONTAINER: u32 = 0x93000a;
+pub const ON_ERROR_CONTAINER: u32 = 0xffdad6;
+pub const SURFACE: u32 = 0x121318;
+pub const SURFACE_CONTAINER_LOWEST: u32 = 0x0d0e13;
+pub const SURFACE_CONTAINER_LOW: u32 = 0x1b1b21;
+pub const SURFACE_CONTAINER: u32 = 0x1f1f25;
+pub const SURFACE_CONTAINER_HIGH: u32 = 0x292a2f;
+pub const SURFACE_CONTAINER_HIGHEST: u32 = 0x34343a;
+pub const ON_SURFACE: u32 = 0xe3e1e9;
+pub const ON_SURFACE_VARIANT: u32 = 0xc6c5d0;
+pub const OUTLINE: u32 = 0x90909a;
+pub const OUTLINE_VARIANT: u32 = 0x45464f;
 
-/// Server rail — the darkest surface, furthest back.
-pub const RAIL: Color32 = rgb(0x1e1f22);
-/// Channel list and member list.
-pub const SIDEBAR: Color32 = rgb(0x2b2d31);
-/// Message view — the lightest surface, closest to the reader.
-pub const CHAT: Color32 = rgb(0x313338);
-/// Composer and other text fields, one step up from the chat behind them.
-const INPUT: Color32 = rgb(0x383a40);
-/// Row hover. Deliberately close to [`SIDEBAR`]: Discord's hover is a hint, not a highlight.
-const HOVER: Color32 = rgb(0x35373c);
-/// Pressed / held.
-const ACTIVE: Color32 = rgb(0x404249);
-/// Body text.
-const TEXT: Color32 = rgb(0xdbdee1);
-/// Channel names, timestamps, anything secondary.
-const MUTED: Color32 = rgb(0x949ba4);
-/// Headers and the author line above a message.
-const BRIGHT: Color32 = rgb(0xf2f3f5);
-/// Blurple.
-const ACCENT: Color32 = rgb(0x5865f2);
-/// Links resolve brighter than the accent so they stay legible in body text.
-const LINK: Color32 = rgb(0x00a8fc);
-const SEPARATOR: Color32 = rgb(0x3f4147);
+/// Presence. Online was measured; the rest were not on screen during the capture and
+/// keep 0.0.3's values.
+pub const ONLINE: u32 = 0x3abf7e;
+pub const IDLE: u32 = 0xf39c12;
+pub const FOCUS: u32 = 0x4a90d9;
+pub const BUSY: u32 = 0xd94a4a;
 
-/// Applies the palette to `ctx`. Call once at startup, after the fonts.
-pub fn install(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-
-    visuals.panel_fill = CHAT;
-    visuals.window_fill = SIDEBAR;
-    visuals.extreme_bg_color = INPUT;
-    visuals.faint_bg_color = rgb(0x2e3035);
-    visuals.hyperlink_color = LINK;
-    visuals.window_stroke = Stroke::new(1.0, SEPARATOR);
-    visuals.window_corner_radius = CornerRadius::same(8);
-    visuals.menu_corner_radius = CornerRadius::same(8);
-    visuals.error_fg_color = rgb(0xf23f43);
-    visuals.warn_fg_color = rgb(0xf0b132);
-
-    // ponytail: egui runs one `selection.bg_fill` through both `selectable_label` and
-    // dragged-over text, so the selected channel row and a text selection in the composer
-    // are necessarily the same colour. Discord's selected row is a neutral #404249, but at
-    // that value a selection inside the #383a40 composer would be near-invisible — so this
-    // takes the blurple instead, dropped to a third alpha to read as a tint on a row rather
-    // than a solid bar. If exact row fidelity matters more, override `visuals.selection`
-    // inside `sidebar()` only.
-    visuals.selection.bg_fill = ACCENT.gamma_multiply(0.35);
-    visuals.selection.stroke = Stroke::new(1.0, BRIGHT);
-
-    // Corner radius is where the Discord feel actually lives: 8px on the pill-shaped rows
-    // and buttons, against egui's default 2px.
-    for w in [
-        &mut visuals.widgets.noninteractive,
-        &mut visuals.widgets.inactive,
-        &mut visuals.widgets.hovered,
-        &mut visuals.widgets.active,
-        &mut visuals.widgets.open,
-    ] {
-        w.corner_radius = CornerRadius::same(8);
-        w.expansion = 0.0;
+pub fn presence_colour(p: crate::models::Presence) -> u32 {
+    use crate::models::Presence::*;
+    match p {
+        Online => ONLINE,
+        Idle => IDLE,
+        Focus => FOCUS,
+        Busy => BUSY,
+        Invisible => OUTLINE,
     }
-
-    // Separators and body text.
-    visuals.widgets.noninteractive.bg_fill = CHAT;
-    visuals.widgets.noninteractive.weak_bg_fill = CHAT;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, SEPARATOR);
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
-
-    // Resting rows and buttons are transparent so they pick up whichever panel they sit
-    // on — the same `channel_row` has to look right on the sidebar and in the member list.
-    visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
-    visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-    visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, MUTED);
-
-    visuals.widgets.hovered.bg_fill = HOVER;
-    visuals.widgets.hovered.weak_bg_fill = HOVER;
-    visuals.widgets.hovered.bg_stroke = Stroke::NONE;
-    // Stock egui thickens the stroke to 1.5 on hover, which re-rasterises the text a shade
-    // bolder and makes rows twitch as the pointer crosses them. Same weight, brighter only.
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, BRIGHT);
-
-    visuals.widgets.active.bg_fill = ACTIVE;
-    visuals.widgets.active.weak_bg_fill = ACTIVE;
-    visuals.widgets.active.bg_stroke = Stroke::NONE;
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, BRIGHT);
-
-    visuals.widgets.open.bg_fill = ACTIVE;
-    visuals.widgets.open.weak_bg_fill = ACTIVE;
-    visuals.widgets.open.bg_stroke = Stroke::NONE;
-    visuals.widgets.open.fg_stroke = Stroke::new(1.0, TEXT);
-
-    let mut style = Style {
-        visuals,
-        ..Default::default()
-    };
-    style.spacing.item_spacing = egui::vec2(8.0, 4.0);
-    style.spacing.button_padding = egui::vec2(8.0, 4.0);
-    style.spacing.menu_margin = egui::Margin::same(8);
-    // Channel rows are 32px tall in Discord; egui's default 20px interact height leaves them
-    // looking like a list of links rather than a nav.
-    style.spacing.interact_size.y = 32.0;
-
-    // egui 0.35 keeps one style per theme and resolves which to use from the OS preference
-    // every pass. Setting only the dark slot leaves a light-mode machine on stock egui
-    // light, so write the same palette into both slots — there is only one palette here,
-    // and this way the OS setting cannot reach the app at all.
-    ctx.all_styles_mut(|slot| *slot = style.clone());
 }
 
-/// A panel frame filled with `fill`, keeping egui's default panel margins.
-///
-/// Only the side panels need this. The central panel already draws in [`CHAT`], since that
-/// is what `panel_fill` is set to above.
-pub fn panel(style: &Style, fill: Color32) -> Frame {
-    Frame::side_top_panel(style).fill(fill)
+/// `--borderRadius-*`.
+pub const RADIUS_XS: Pixels = px(4.);
+pub const RADIUS_SM: Pixels = px(8.);
+pub const RADIUS_MD: Pixels = px(12.);
+pub const RADIUS_LG: Pixels = px(16.);
+pub const RADIUS_XL: Pixels = px(28.);
+
+/// Material's hover state layer: on-surface at 8% over whatever the row sits on.
+pub fn hover_layer() -> gpui::Hsla {
+    let mut c: gpui::Hsla = rgb(ON_SURFACE).into();
+    c.a = 0.08;
+    c
+}
+
+/// `over` laid on `base` at opacity `a`: a state layer on a filled surface, as one colour.
+pub fn mix(base: u32, over: u32, a: f32) -> gpui::Rgba {
+    let (b, o) = (rgb(base), rgb(over));
+    let m = |x: f32, y: f32| x + (y - x) * a;
+    gpui::Rgba { r: m(b.r, o.r), g: m(b.g, o.g), b: m(b.b, o.b), a: 1. }
+}
+
+/// The weights the web client asks Inter for.
+pub const MEDIUM: FontWeight = FontWeight(500.);
+pub const SEMIBOLD: FontWeight = FontWeight(600.);
+
+/// Static weights: CoreText draws a variable font at its default weight only, so the
+/// weights the type scale uses are cut from Inter's variable font as separate files.
+const INTER: [&[u8]; 4] = [
+    include_bytes!("../assets/Inter-Regular.ttf"),
+    include_bytes!("../assets/Inter-Medium.ttf"),
+    include_bytes!("../assets/Inter-SemiBold.ttf"),
+    include_bytes!("../assets/Inter-Bold.ttf"),
+];
+const SYMBOLS: &[u8] = include_bytes!("../assets/MaterialSymbolsOutlined.ttf");
+const SYMBOLS_FILLED: &[u8] = include_bytes!("../assets/MaterialSymbolsFilled.ttf");
+
+/// Loads the fonts and points `gpui-component` at the Stoat palette. Call once, after
+/// `gpui_component::init`.
+pub fn install(cx: &mut App) {
+    cx.text_system()
+        .add_fonts(INTER.into_iter().chain([SYMBOLS, SYMBOLS_FILLED]).map(Into::into).collect())
+        .expect("bundled fonts load");
+
+    gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
+    // `update`, not `global_mut`: it carries the palette on to the base theme that rich
+    // text (links, inline code) reads its colours from.
+    gpui_component::Theme::update(cx, |theme| {
+        theme.font_family = "Inter".into();
+        theme.font_size = px(14.);
+        theme.radius = RADIUS_XS;
+        theme.radius_lg = RADIUS_LG;
+        theme.shadow = false;
+        theme.focus_ring = false;
+        // A blinking caret redraws the window twice a second forever. After ten quiet
+        // seconds it stays lit instead, so a focused composer costs nothing at idle.
+        theme.cursor_blink =
+            gpui_component::input::CursorBlink::default().with_idle_timeout(std::time::Duration::from_secs(10));
+
+        let c = &mut theme.colors;
+        c.background = rgb(SURFACE_CONTAINER_LOWEST).into();
+        c.foreground = rgb(ON_SURFACE).into();
+        c.border = rgb(OUTLINE_VARIANT).into();
+        c.input = rgb(OUTLINE).into();
+        c.ring = rgb(PRIMARY).into();
+        c.caret = rgb(PRIMARY).into();
+        c.selection = rgb(PRIMARY_CONTAINER).into();
+        c.primary = rgb(PRIMARY).into();
+        c.primary_hover = rgb(PRIMARY).into();
+        c.primary_active = rgb(PRIMARY).into();
+        c.primary_foreground = rgb(ON_PRIMARY).into();
+        c.secondary = rgb(SECONDARY_CONTAINER).into();
+        c.secondary_hover = rgb(SECONDARY_CONTAINER).into();
+        c.secondary_active = rgb(SECONDARY_CONTAINER).into();
+        c.secondary_foreground = rgb(ON_SECONDARY_CONTAINER).into();
+        c.muted = rgb(SURFACE_CONTAINER_HIGH).into();
+        c.muted_foreground = rgb(OUTLINE).into();
+        c.accent = hover_layer();
+        c.accent_foreground = rgb(ON_SURFACE).into();
+        c.popover = rgb(SURFACE_CONTAINER).into();
+        c.popover_foreground = rgb(ON_SURFACE).into();
+        c.danger = rgb(ERROR).into();
+        c.danger_foreground = rgb(ON_ERROR).into();
+        c.link = rgb(PRIMARY).into();
+        c.link_hover = rgb(PRIMARY).into();
+        c.link_active = rgb(PRIMARY).into();
+        c.scrollbar = gpui::hsla(0., 0., 0., 0.);
+        c.scrollbar_thumb = rgb(OUTLINE_VARIANT).into();
+        c.scrollbar_thumb_hover = rgb(OUTLINE).into();
+        c.overlay = gpui::hsla(0., 0., 0., 0.5);
+    });
+}
+
+/// The Material Symbols glyphs this app draws, by codepoint in the subset fonts under
+/// `assets/`. Adding one means adding it to the subset as well.
+#[derive(Clone, Copy)]
+pub enum Icon {
+    Add,
+    AddReaction,
+    AlternateEmail,
+    BrokenImage,
+    CallEnd,
+    Check,
+    Close,
+    Delete,
+    Description,
+    Dns,
+    Edit,
+    Gif,
+    Group,
+    Headphones,
+    Home,
+    Inbox,
+    Logout,
+    Mic,
+    MicOff,
+    PersonAdd,
+    PersonRemove,
+    Schedule,
+    Send,
+    Settings,
+    StickyNote,
+    Tag,
+    Visibility,
+    VisibilityOff,
+    WavingHand,
+}
+
+impl Icon {
+    fn glyph(self) -> char {
+        let cp = match self {
+            Icon::Add => 0xe145,
+            Icon::AddReaction => 0xe1d3,
+            Icon::AlternateEmail => 0xe0e6,
+            Icon::BrokenImage => 0xe3ad,
+            Icon::CallEnd => 0xf0bc,
+            Icon::Check => 0xe668,
+            Icon::Close => 0xe5cd,
+            Icon::Delete => 0xe92e,
+            Icon::Description => 0xe873,
+            Icon::Dns => 0xe875,
+            Icon::Edit => 0xf097,
+            Icon::Gif => 0xe908,
+            Icon::Group => 0xea21,
+            Icon::Headphones => 0xf01f,
+            Icon::Home => 0xe9b2,
+            Icon::Inbox => 0xe156,
+            Icon::Logout => 0xe9ba,
+            Icon::Mic => 0xe31d,
+            Icon::MicOff => 0xe02b,
+            Icon::PersonAdd => 0xea4d,
+            Icon::PersonRemove => 0xef66,
+            Icon::Schedule => 0xefd6,
+            Icon::Send => 0xe163,
+            Icon::Settings => 0xe8b8,
+            Icon::StickyNote => 0xf1fc,
+            Icon::Tag => 0xe9ef,
+            Icon::Visibility => 0xe8f4,
+            Icon::VisibilityOff => 0xe8f5,
+            Icon::WavingHand => 0xe766,
+        };
+        char::from_u32(cp).expect("Material Symbols codepoints are valid chars")
+    }
+}
+
+/// An outlined icon at `size`, coloured by the surrounding text colour.
+pub fn icon(name: Icon, size: Pixels) -> Div {
+    glyph("Material Symbols Outlined", name, size)
+}
+
+/// The filled variant. Only home and settings are in the filled subset: the rail draws
+/// those two filled, as the web client does.
+pub fn icon_filled(name: Icon, size: Pixels) -> Div {
+    glyph("Material Symbols Filled", name, size)
+}
+
+fn glyph(family: &'static str, name: Icon, size: Pixels) -> Div {
+    div()
+        .flex_none()
+        .size(size)
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_family(family)
+        .text_size(size)
+        .line_height(size)
+        .child(name.glyph().to_string())
 }

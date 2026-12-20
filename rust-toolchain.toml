@@ -1,0 +1,5 @@
+# gpui 0.3 uses `str::trim_prefix`, which 1.97 does not have. Pinned here rather than
+# relying on whatever `stable` a machine happens to have, so the floor is written down.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"

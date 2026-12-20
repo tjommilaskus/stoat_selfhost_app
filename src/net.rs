@@ -1,15 +1,14 @@
 //! The tokio side of the app.
 //!
-//! egui owns the main thread and the [`crate::store::Store`]; this owns the sockets. They
+//! The UI owns the main thread and the [`crate::store::Store`]; this owns the sockets. They
 //! talk over two channels and nothing else — no shared state, no mutex the paint loop can
-//! block on. Every [`Update`] pushed to the UI is followed by `request_repaint`, which is
-//! what keeps the client event-driven instead of polling.
+//! block on. The UI awaits [`Update`]s on its own executor (tokio's channels work on any
+//! executor) and redraws when one lands, which is what keeps the client event-driven
+//! instead of polling.
 
 use crate::config::Settings;
 use crate::models::{MessagesPage, ResponseLogin, User};
 use crate::{api, ws};
-use eframe::egui;
-use std::sync::mpsc as sync_mpsc;
 use tokio::sync::mpsc as tokio_mpsc;
 
 pub const PAGE_SIZE: u32 = 50;
@@ -69,38 +68,30 @@ pub enum Update {
     Failed(String),
 }
 
-/// Clonable handle that pushes an update and wakes the UI for it.
+/// Clonable handle that pushes an update to the UI. The UI wakes on its own when the
+/// channel has something in it, so there is no separate repaint call to make.
 #[derive(Clone)]
 struct Notifier {
-    tx: sync_mpsc::Sender<Update>,
-    ctx: egui::Context,
+    tx: tokio_mpsc::UnboundedSender<Update>,
 }
 
 impl Notifier {
     fn send(&self, update: Update) {
         // A closed channel means the window is gone; the worker unwinds on its own.
-        if self.tx.send(update).is_ok() {
-            self.ctx.request_repaint();
-        }
+        let _ = self.tx.send(update);
     }
 }
 
 pub struct Handle {
     pub tx: tokio_mpsc::UnboundedSender<Command>,
-    pub rx: sync_mpsc::Receiver<Update>,
-}
-
-impl Handle {
-    pub fn send(&self, cmd: Command) {
-        let _ = self.tx.send(cmd);
-    }
+    pub rx: tokio_mpsc::UnboundedReceiver<Update>,
 }
 
 /// Starts the worker thread. Returns immediately; the first updates arrive asynchronously.
-pub fn spawn(ctx: egui::Context, settings: Settings) -> Handle {
+pub fn spawn(settings: Settings) -> Handle {
     let (cmd_tx, cmd_rx) = tokio_mpsc::unbounded_channel();
-    let (up_tx, up_rx) = sync_mpsc::channel();
-    let note = Notifier { tx: up_tx, ctx };
+    let (up_tx, up_rx) = tokio_mpsc::unbounded_channel();
+    let note = Notifier { tx: up_tx };
 
     std::thread::Builder::new()
         .name("stoatapp-net".into())

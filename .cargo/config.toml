@@ -9,3 +9,10 @@
 # feature and emits /MT), putting the whole link on one CRT.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# `cargo run` on macOS goes through a minimal .app bundle; see the script for why.
+[target.aarch64-apple-darwin]
+runner = "packaging/macos/run-bundled.sh"
+
+[target.x86_64-apple-darwin]
+runner = "packaging/macos/run-bundled.sh"

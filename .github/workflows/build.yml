@@ -21,7 +21,8 @@ jobs:
         with:
           xcode-version: latest-stable
       - run: clang++ --version && xcrun --show-sdk-version
-      - uses: dtolnay/rust-toolchain@stable
+      # Installs the version rust-toolchain.toml pins (GPUI needs a newer floor than most).
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release --locked
       - run: ./packaging/macos/bundle.sh
@@ -38,17 +39,18 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Installs the version rust-toolchain.toml pins (GPUI needs a newer floor than most).
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      # eframe needs X11/Wayland + GL; libwebrtc's audio device module needs ALSA and
-      # PulseAudio; rfd's xdg-portal backend talks to the desktop portal over D-Bus.
+      # GPUI draws through wgpu (Vulkan, else GL) on X11 or Wayland and finds fonts through fontconfig;
+      # libwebrtc's audio device module needs ALSA and PulseAudio. The attach dialog talks
+      # to the desktop portal over D-Bus in pure Rust, so it needs no package.
       - name: System dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libxkbcommon-dev libssl-dev libasound2-dev libpulse-dev \
-            libwayland-dev libgl1-mesa-dev cmake ninja-build
+            libxkbcommon-x11-dev libx11-xcb-dev libwayland-dev libvulkan-dev \
+            libfontconfig-dev libasound2-dev libpulse-dev cmake ninja-build
       - run: cargo test --release --locked
       - run: cargo build --release --locked
       - name: Stage tarball
@@ -66,7 +68,8 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Installs the version rust-toolchain.toml pins (GPUI needs a newer floor than most).
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       # aws-lc-sys (pulled in by reqwest's rustls backend) assembles with NASM on Windows
       # and will not configure without it.

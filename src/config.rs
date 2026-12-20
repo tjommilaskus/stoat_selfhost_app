@@ -71,6 +71,12 @@ impl Settings {
     }
 
     pub fn token(&self) -> Option<String> {
+        // Debug builds only: a token from the environment skips the keychain, whose
+        // prompt reappears on every rebuild because each build is signed afresh.
+        #[cfg(debug_assertions)]
+        if let Ok(token) = std::env::var("STOATAPP_DEV_TOKEN") {
+            return Some(token);
+        }
         self.entry().ok()?.get_password().ok()
     }
 

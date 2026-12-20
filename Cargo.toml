@@ -9,13 +9,18 @@ codegen-units = 1
 strip = true
 
 [dependencies]
+# Already in the tree through gpui; named here because GPUI's HttpClient trait returns it.
+anyhow = "1.0.104"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 directories = "6.0.0"
-eframe = { version = "0.35.0", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
-egui_commonmark = "0.24.0"
-egui_extras = { version = "0.35.0", default-features = false, features = ["http", "image", "gif", "webp"] }
 futures-util = { version = "0.3.33", default-features = false, features = ["sink", "std"] }
-image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
+# Pinned together: gpui-component 1.0.0 requires gpui =0.3.0 exactly, and the platform crate
+# (macOS, Windows and Linux backends behind one `application()` call) is versioned with gpui.
+gpui = "=0.3.0"
+gpui-component = "=1.0.0"
+# `runtime_shaders`: compile the Metal shaders at startup rather than at build time, so a
+# macOS build does not need Xcode's separately-downloaded Metal toolchain.
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 # Default `v1` feature is already the cross-platform trio we want, with the macOS
 # `keychain` sub-feature wired up: apple keychain, windows-native, zbus secret service.
 keyring = "4.1.6"
@@ -23,7 +28,6 @@ livekit = { version = "0.8.1", default-features = false, features = ["rustls-tls
 notify-rust = "4.18.0"
 percent-encoding = "2.3.2"
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls", "charset", "http2", "query", "multipart"] }
-rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
 rusqlite = { version = "0.40.1", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 serde = { version = "1.0.229", features = ["derive"] }
